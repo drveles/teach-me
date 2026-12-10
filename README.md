@@ -15,6 +15,18 @@ Teach Me currently draws on ideas from *Make It Stick* by Peter C. Brown, Henry 
 
 The goal is recall and application, not familiarity.
 
+## Install and update
+
+Install the complete collection globally for Codex:
+
+```sh
+npx skills@latest add drveles/teach-me --skill '*' -g -a codex -y
+```
+
+Run the same command after new releases to update the collection and install new sibling skills. The `@always-learning` form selects only one skill. See the [CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
+
+Use [`once-start-learning`](skills/once-start-learning/SKILL.md) to choose a folder for a new store. When upgrading an existing legacy store, follow the migration instructions below before creating a new one. Installation replaces skill files; it does not migrate learning data.
+
 ## Skills
 
 ### [`always-learning`](skills/always-learning/SKILL.md)
@@ -22,12 +34,6 @@ The goal is recall and application, not familiarity.
 Uses relevant everyday work and dedicated practice to develop enrolled skills across chats. Each turn reads the shared registry to find relevant subjects. It checks compact state for those subjects and reads exact definitions for selected targets.
 
 For English, it offers brief corrections during everyday tasks and optional dedicated practice. It revisits patterns through retrieval and new situations, records only demonstrated attempts, and respects pause, skip, and just-answer requests. See [English coaching](skills/always-learning/references/english.md).
-
-```sh
-npx skills add drveles/teach-me@always-learning
-```
-
-Install the sibling skills below from the same collection to set up goals and save evidence.
 
 Use `routes` for subject metadata, `select --subject <id>` for up to three eligible targets, and `read-target --subject <id> --target <id>` for a target definition. `read-subject --subject <id>` shows the subject's goal, definition of done, and teaching rules. `pause --subject <id>` and `resume --subject <id>` control individual subjects.
 

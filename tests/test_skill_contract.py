@@ -1,4 +1,5 @@
 import re
+import shlex
 import unittest
 from pathlib import Path
 
@@ -67,9 +68,15 @@ class SkillContractTests(unittest.TestCase):
     def test_repository_has_no_scaffold_placeholders(self):
         self.assertIsNone(re.search(r"\b(TODO|TBD|FIXME)\b", repository_text()))
 
-    def test_readme_uses_stable_nested_skill_installation(self):
+    def test_readme_installs_complete_collection_globally_for_codex(self):
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("npx skills add drveles/teach-me@always-learning", readme)
+        commands = [shlex.split(line) for line in readme.splitlines() if line.startswith("npx ")]
+        installations = [args for args in commands if args[2:4] == ["add", "drveles/teach-me"]]
+        self.assertEqual(len(installations), 1)
+        args = installations[0]
+        self.assertEqual(args[args.index("--skill") + 1], "*")
+        self.assertIn("-g", args)
+        self.assertEqual(args[args.index("-a") + 1], "codex")
 
     def test_readme_describes_the_project_and_its_current_foundation(self):
         readme = (ROOT / "README.md").read_text()

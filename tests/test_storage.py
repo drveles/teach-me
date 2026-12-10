@@ -135,6 +135,41 @@ class SharedStorageTests(unittest.TestCase):
         self.define()
         return self.root / "subjects" / "go"
 
+    def test_selected_writes_ignore_a_missing_unrelated_log_and_validate_selected_state(self):
+        self.configure()
+        self.enroll("go")
+        self.enroll("english", "Make requests in English.")
+        first = ("define-target", "--subject", "english", "--id", "requests",
+                 "--explanation", "Could you introduces a request.", "--question", "Ask for help.",
+                 "--criterion", "Use could you.", "--concept", "requests")
+        self.run_cli(*first)
+        define = ("define-target", "--subject", "english", "--id", "clarify",
+                  "--explanation", "Use could you repeat that for clarification.",
+                  "--question", "Ask for the address again.", "--criterion", "Ask for repetition.",
+                  "--concept", "clarifying")
+        record = ("record-evidence", "--subject", "english", "--target", "requests",
+                  "--event-id", "request-attempt", "--result", "independent",
+                  "--evidence", "Asked for help independently.", "--source", "practice chat")
+        go = self.root / "subjects/go"
+        (go / "log.jsonl").unlink()
+        unrelated = self.snapshot(go)
+        for operation, field, expected in ((define, "id", "clarify"), (record, "saved", True)):
+            with self.subTest(operation=operation[0]):
+                self.assertEqual(self.run_cli(*operation)[field], expected)
+                self.assertEqual(self.snapshot(go), unrelated)
+        self.assertIn("log.jsonl", self.run_cli("locate", check=False))
+        self.assertIn("log.jsonl", self.enroll("spanish", check=False))
+        english = self.root / "subjects/english"
+        state = english / "state.json"
+        compact = json.loads(state.read_text())
+        compact["checksum"] = "0" * 64
+        state.write_text(json.dumps(compact))
+        before = self.snapshot(self.root)
+        for operation in (define, record):
+            with self.subTest(corrupt=operation[0]):
+                self.assertIn("state checksum", self.run_cli(*operation, check=False))
+                self.assertEqual(self.snapshot(self.root), before)
+
     def interrupt_evidence(self, result="independent"):
         import storage
         import state

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Import My Learning State"
+  short_description: "Carry prior learning evidence into your learning state"
+  default_prompt: "Use $once-import-my-current-state to import my prior learning evidence."

@@ -188,7 +188,7 @@ def define_target(config, subject, identifier, explanation, question, criteria, 
     if not criteria or not concepts:
         raise StorageError("at least one criterion and concept are required")
     cue = checked_text(cue, "cue") if cue is not None else None
-    root = storage.require_root(config)
+    root = storage.require_root(config, check_subjects=False)
     with storage.directory_lock(root):
         path = subject_path(root, subject, writing=True)
         state = storage.load_subject(root, subject, full=False)
@@ -207,7 +207,12 @@ def define_target(config, subject, identifier, explanation, question, criteria, 
         if existing:
             target = targets[identifier]
             begin, end = spans[identifier]
-            same_text = progress[begin:end].replace("\r\n", "\n").rstrip() == definition.rstrip()
+            current = progress[begin:end].replace("\r\n", "\n").rstrip()
+            source_field = storage.TARGET_SOURCES.search(current)
+            if source_field and source_field[1] == "Sources" and source_field[2] == ", ".join(sources):
+                current = (current[:source_field.start()] + storage.source_references_line(sources)
+                           + current[source_field.end():])
+            same_text = current == definition.rstrip()
             if same_text and all(target[key] == value for key, value in fields.items()):
                 finish_definition(path, state, raw)
                 if recovered:
@@ -259,6 +264,54 @@ def read_target(config, subject, identifier):
         spans, _ = definition_spans(path, state, progress)
         start, end = spans[identifier]
         return {"target": target, "definition": progress[start:end]}
+
+
+def add_target_source(config, subject, identifier, source):
+    storage.validate_id(identifier, "target id")
+    source = checked_text(source, "source reference")
+    root = storage.require_root(config, check_subjects=False)
+    with storage.directory_lock(root):
+        path = subject_path(root, subject, writing=True)
+        state = storage.load_subject(root, subject, full=False)
+        target_for(state, identifier)
+        raw = progress_for_state(path, state)
+        progress = raw.decode("utf-8")
+        spans, _ = definition_spans(path, state, progress)
+        start, end = spans[identifier]
+        fields = list(storage.TARGET_SOURCES.finditer(progress, start, end))
+        if len(fields) != 1:
+            raise StorageError(f"expected one Sources field for target {identifier}")
+        field = fields[0]
+        existing = storage.source_references(field)
+        finish_definition(path, state, raw)
+        if source in existing:
+            return {"target_id": identifier, "saved": False}
+        updated = (progress[:field.start()] + storage.source_references_line([*existing, source])
+                   + progress[field.end(2):])
+        storage.write_text(path / "progress.md", updated)
+    return {"target_id": identifier, "saved": True}
+
+
+def set_subject_done(config, subject, done):
+    done = storage.clean_metadata(done, "definition of done")
+    root = storage.require_root(config, check_subjects=False)
+    with storage.directory_lock(root):
+        path = subject_path(root, subject, writing=True)
+        state = storage.load_subject(root, subject, full=False)
+        raw = progress_for_state(path, state)
+        progress = raw.decode("utf-8")
+        definition_spans(path, state, progress)
+        body = re.search(r"(?ms)^## Definition of done(\r?\n)(.*?)^## Teaching rules\r?$", progress)
+        current = body[2].strip()
+        if current and current != done:
+            raise StorageError(f"subject already has a definition of done: {subject}")
+        finish_definition(path, state, raw)
+        if current == done:
+            return {"subject_id": subject, "saved": False}
+        newline = body[1]
+        updated = progress[:body.start(2)] + newline + done + newline * 2 + progress[body.end(2):]
+        storage.write_text(path / "progress.md", updated)
+    return {"subject_id": subject, "saved": True}
 
 
 def timestamp(value):
@@ -437,7 +490,7 @@ def record_evidence(config, subject, target, identifier, result, evidence, sourc
                     *, weakpoint=None, at=None, done=False, analyzed_words=None):
     payload = event_payload(identifier, target, result, evidence, source, weakpoint, done, analyzed_words)
     at = timestamp(at) if at is not None else None
-    root = storage.require_root(config)
+    root = storage.require_root(config, check_subjects=False)
     with storage.directory_lock(root):
         path = subject_path(root, subject, writing=True)
         state = storage.load_subject(root, subject, full=False)

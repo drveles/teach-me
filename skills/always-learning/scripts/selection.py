@@ -109,3 +109,16 @@ def read_subject(config, identifier):
     if tuple(sections) != storage.PROGRESS_SECTIONS:
         raise StorageError(f"invalid progress sections in {path}")
     return {"subject_id": identifier, "definition": "".join(lines).rstrip()}
+
+
+def list_targets(config, identifier):
+    root = storage.require_root(config, check_subjects=False)
+    with storage.directory_lock(root):
+        subject, = selected_subjects(storage.load_registry(root), [identifier])
+        compact = storage.load_subject(root, identifier, full=False)
+    fields = ("id", "stage", "cue", "concepts", "last_event")
+    return {"subject_id": identifier, "targets": [
+        {**{field: target[field] for field in fields},
+         "reference": f"{subject['path']}/{target['reference']}"}
+        for target in compact["targets"]
+    ]}

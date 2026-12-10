@@ -1,0 +1,6 @@
+interface:
+  display_name: "Start Learning"
+  short_description: "Set up a subject with a measurable learning goal"
+  default_prompt: "Use $once-start-learning to enroll a subject I want to learn."
+policy:
+  allow_implicit_invocation: false

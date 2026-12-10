@@ -759,7 +759,7 @@ def event_mastery_errors(events, mastery, path):
     return errors
 
 
-def validate_subject_state(home, subject_id):
+def validate_subject_state(home, subject_id, *, require_complete=True):
     path = subject_path(home, subject_id)
     errors = []
     for name in SUBJECT_FILES:
@@ -769,8 +769,11 @@ def validate_subject_state(home, subject_id):
     mission = path / "MISSION.md"
     if mission.is_file():
         try:
-            errors.extend(mission_errors(mission))
-        except OSError as error:
+            if require_complete:
+                errors.extend(mission_errors(mission))
+            elif not section_body(mission.read_text(encoding="utf-8"), "Outcome", mission).strip():
+                errors.append(f"empty ## Outcome section in {mission}")
+        except (OSError, StateError) as error:
             errors.append(str(error))
 
     sources = {}
@@ -778,7 +781,7 @@ def validate_subject_state(home, subject_id):
     if resources.is_file():
         try:
             sources = read_sources(resources)
-            if not sources:
+            if require_complete and not sources:
                 errors.append(f"subject {subject_id} requires at least one source in {resources}")
         except (OSError, StateError) as error:
             errors.append(str(error))
@@ -788,7 +791,7 @@ def validate_subject_state(home, subject_id):
     if plan.is_file():
         try:
             objectives = read_objectives(plan)
-            if not objectives:
+            if require_complete and not objectives:
                 errors.append(f"subject {subject_id} requires at least one objective in {plan}")
         except (OSError, StateError) as error:
             errors.append(str(error))
@@ -800,7 +803,7 @@ def validate_subject_state(home, subject_id):
             mastery = read_json(mastery_path)
             errors.extend(mastery_errors(mastery, mastery_path, set(sources)))
             if isinstance(mastery, dict) and isinstance(mastery.get("items"), list):
-                if not mastery["items"]:
+                if require_complete and not mastery["items"]:
                     errors.append(f"subject {subject_id} requires at least one retrieval item")
                 for item in mastery["items"]:
                     if not isinstance(item, dict) or not isinstance(item.get("id"), str):
@@ -817,15 +820,18 @@ def validate_subject_state(home, subject_id):
     if events_path.is_file():
         try:
             events = read_events(events_path)
+            items = mastery.get("items") if isinstance(mastery, dict) else None
             item_ids = {
                 item.get("id")
-                for item in mastery.get("items", [])
+                for item in items
                 if isinstance(item, dict) and isinstance(item.get("id"), str)
-            } if isinstance(mastery, dict) else set()
-            errors.extend(event_errors(events, events_path, item_ids))
-            errors.extend(event_transition_errors(events, events_path))
-            errors.extend(dependency_history_errors(events, objectives, events_path))
-            errors.extend(event_mastery_errors(events, mastery, events_path))
+            } if isinstance(items, list) else set()
+            invalid_events = event_errors(events, events_path, item_ids)
+            errors.extend(invalid_events)
+            if not invalid_events:
+                errors.extend(event_transition_errors(events, events_path))
+                errors.extend(dependency_history_errors(events, objectives, events_path))
+                errors.extend(event_mastery_errors(events, mastery, events_path))
         except (OSError, StateError) as error:
             errors.append(str(error))
 
@@ -864,9 +870,89 @@ def command_validate(args):
     )
 
 
+def migrate_subject(source, entry, enabled):
+    import storage
+
+    subject_id = entry["id"]
+    snapshot, errors = validate_subject_state(source, subject_id, require_complete=entry["ready"])
+    if errors:
+        raise StateError("\n".join(errors))
+    path = subject_path(source, subject_id)
+    mission_path = path / "MISSION.md"
+    mission = mission_path.read_text(encoding="utf-8")
+    goal = section_body(mission, "Outcome", mission_path).strip()
+    optional_sections = {}
+    for name in ("Success Criteria", "Constraints", "Out of Scope"):
+        if re.search(rf"(?m)^## {name}[ \t]*$", mission):
+            optional_sections[name] = section_body(mission, name, mission_path).strip()
+    out_of_scope = optional_sections.get("Out of Scope")
+    scope = f"Out of scope: {out_of_scope}" if out_of_scope else "Legacy scope was not recorded."
+    subject = storage.route(subject_id, entry["title"], goal, scope, enabled and entry["ready"])
+    done = optional_sections.get("Success Criteria", "")
+    rules = [optional_sections["Constraints"]] if optional_sections.get("Constraints") else []
+    progress = [storage.subject_progress(subject["title"], goal, done, rules)]
+    targets = []
+    events = snapshot["events"]
+    last_event = {event["item_id"]: number for number, event in enumerate(events, 1)}
+    for item in snapshot["mastery"]["items"]:
+        identifier = item["id"]
+        objective = snapshot["objectives"][identifier]
+        dependencies = objective["depends_on"]
+        progress.append(storage.target_section(
+            identifier, item["objective"], item["prompt"], item["answer_criteria"],
+            item["concepts"], item["source_ids"], dependencies,
+        ))
+        targets.append({
+            "id": identifier,
+            "cue": None,
+            "concepts": item["concepts"],
+            "dependencies": dependencies,
+            "stage": "Understood" if item.get("last_rating") in ("good", "easy") else "Unknown",
+            "weakpoint": None,
+            "next_review_at": item["due_at"],
+            "interval_step": None,
+            "reference": storage.target_reference(identifier),
+            "last_event": last_event.get(identifier),
+        })
+    for name in ("MISSION.md", "RESOURCES.md", "PLAN.md"):
+        original = (path / name).read_bytes().decode("utf-8")
+        fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", original)), default=0))
+        end = "" if original.endswith("\n") else "\n"
+        progress.append(f"## Legacy {name}\n\n{fence}markdown\n{original}{end}{fence}\n")
+    if entry["cues"]:
+        progress.append("## Legacy routing cues\n\n" + "\n".join(f"- {cue}" for cue in entry["cues"]) + "\n")
+    log = (path / "events.jsonl").read_bytes()
+    try:
+        current_events = [json.loads(line) for line in log.decode("utf-8").splitlines()]
+    except ValueError as error:
+        raise StateError(f"legacy log changed during migration: {path / 'events.jsonl'}") from error
+    if current_events != events:
+        raise StateError(f"legacy log changed during migration: {path / 'events.jsonl'}")
+    return subject, "\n".join(progress), {"schema_version": storage.SCHEMA_VERSION, "targets": targets}, log
+
+
+def command_migrate(args):
+    import storage
+
+    source = Path(args.source).expanduser().resolve()
+    destination = Path(args.destination).expanduser().resolve()
+    locator = storage.locator_path(args.config)
+    if source == destination or source in destination.parents or source in locator.parents:
+        raise StateError("migration destination and locator must be outside the legacy store")
+    registry = load_registry(source)
+    subjects = [
+        migrate_subject(source, subject, registry["enabled"] and subject["enabled"])
+        for subject in registry["subjects"]
+    ]
+    emit(storage.publish_store(destination, locator, subjects))
+
+
 def build_parser():
+    import storage
+
     parser = argparse.ArgumentParser(prog="state.py")
     parser.add_argument("--home")
+    parser.add_argument("--config")
     commands = parser.add_subparsers(dest="command", required=True)
 
     status = commands.add_parser("status")
@@ -911,17 +997,39 @@ def build_parser():
     validate.add_argument("--subject")
     validate.add_argument("--activate", action="store_true")
     validate.set_defaults(handler=command_validate)
+
+    locate = commands.add_parser("locate")
+    locate.set_defaults(handler=lambda args: emit(storage.locate(args.config)))
+
+    configure = commands.add_parser("configure")
+    configure.add_argument("--path", required=True)
+    configure.set_defaults(handler=lambda args: emit(storage.publish_store(args.path, args.config, [], attach=True)))
+
+    start = commands.add_parser("start-subject")
+    for flag in ("id", "title", "goal", "scope", "done"):
+        start.add_argument(f"--{flag}", required=True)
+    start.add_argument("--rule", action="append", default=[])
+    start.set_defaults(handler=lambda args: emit(storage.start_subject(
+        args.config, args.id, args.title, args.goal, args.scope, args.done, args.rule,
+    )))
+
+    migrate = commands.add_parser("migrate")
+    migrate.add_argument("--from", dest="source", required=True)
+    migrate.add_argument("--to", dest="destination", required=True)
+    migrate.set_defaults(handler=command_migrate)
     return parser
 
 
 def main():
+    from storage import StorageError
+
     parser = build_parser()
     args = parser.parse_args()
     if args.command == "set-enabled":
         args.enabled = not args.disabled
     try:
         args.handler(args)
-    except (OSError, StateError) as error:
+    except (OSError, UnicodeError, StateError, StorageError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

@@ -27,6 +27,14 @@ For English, it offers brief corrections during everyday tasks and optional dedi
 npx skills add drveles/teach-me@always-learning
 ```
 
+### [`once-start-learning`](skills/once-start-learning/SKILL.md)
+
+Use this skill with `always-learning` installed to set up a subject with a purpose, scope, and observable definition of done. On first setup, choose a dedicated data directory, such as a folder inside an Obsidian vault.
+
+The shared helper at [state.py](skills/always-learning/scripts/state.py) supports `locate`, `configure --path <directory>`, and `start-subject --id <id> --title <title> --goal <goal> --scope <scope> --done <outcome>`. The locator defaults to `~/.config/always-learning/location.json`. Use `--config <file>` before the command to select another locator. The store has a Markdown registry and per-subject progress, state, and evidence files.
+
+Use `migrate --from <legacy-root> --to <new-directory>` to copy a legacy store to a new location and save that location in an unused locator. Migration preserves the source store, review history, and due dates. The existing `always-learning` coaching workflow still uses its legacy storage.
+
 ## Verify
 
 ```sh

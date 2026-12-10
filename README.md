@@ -35,6 +35,14 @@ The shared helper at [state.py](skills/always-learning/scripts/state.py) support
 
 Use `migrate --from <legacy-root> --to <new-directory>` to copy a legacy store to a new location and save that location in an unused locator. Migration preserves the source store, review history, and due dates. The existing `always-learning` coaching workflow still uses its legacy storage.
 
+### [`always-save-progress`](skills/always-save-progress/SKILL.md)
+
+Use this skill with `always-learning` installed as a sibling. The shared helper can define and read retrieval targets and record evidence in the configured store. `define-target` reuses an identical target ID and requires `--update` for changes. Definitions live in `progress.md`.
+
+`record-evidence` records a concise result and source reference with a stable event ID per subject. An identical retry is safe. Event IDs with conflicting details are rejected. The helper keeps the compact state current and uses actual attempts to schedule reviews at 3, 7, and 30 days. An early success preserves the pending due date. Incorrect or assisted attempts restart the sequence. Mastery requires observed satisfaction of the target's acceptance criteria at a successful due 30-day review.
+
+Optional subject-level `observed` events record the locally counted number of analyzed words once per source message. They leave target stages and review dates unchanged.
+
 ## Verify
 
 ```sh

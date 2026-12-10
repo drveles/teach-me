@@ -1,29 +1,16 @@
 ---
 name: always-learning
-description: Use at the start of every user turn to check enabled learning goals, including English coaching during everyday tasks, dedicated practice, spaced reviews, and progress checks.
+description: Use at the start of every user turn to check enabled learning goals and select relevant practice, including brief English coaching during everyday tasks.
 ---
 
 # Always Learning
 
-Build durable knowledge through everyday work. Demonstrated retrieval, not exposure, drives progress.
+For `just answer`, answer directly. End skipped exercises without saving. Otherwise find the absolute directory containing this `SKILL.md` and run its `scripts/state.py routes` with Python 3 each turn. Use absolute helper and sibling paths. Resolve links from the document containing them. The locator defaults to `~/.config/always-learning/location.json`. Pass an alternate `--config` before every command.
 
-## Route
+Report storage errors without repairing them. If unconfigured, complete the main task and offer setup only when the learner wants learning. For enrollment, pause, or resume, read [subject management](references/subject-management.md).
 
-State precedence: `--home`, `ALWAYS_LEARNING_HOME`, `XDG_DATA_HOME/always-learning`, then `~/.local/share/always-learning`. Resolve it before changing directories; preserve that absolute path. Run `python3 scripts/state.py status` from the skill directory.
+Choose enabled subjects that fit the current request. Paths, identifiers, log tokens, and overdue dates alone are insufficient. The learner's own English can be relevant across tasks.
 
-If registry status fails, report it and stop stateful teaching. Never repair state automatically. Report subject issues only when relevant.
+Read [the teaching loop](references/teaching-loop.md) to select relevant targets from fresh state. Read [English coaching](references/english.md) when English applies. Leave ambiguous matches alone.
 
-If unconfigured without explicit learning intent, stop silently.
-
-For starting, pausing, resuming, or inspecting subjects, read [subject management](references/subject-management.md).
-
-For an enabled English goal or explicit English enrollment, read [English coaching](references/english.md). The learner's own wording can be relevant even when the task concerns another topic.
-
-Otherwise:
-
-1. Treat semantic relevance to an enabled subject as a hard gate. Lexical overlap and overdue status alone never trigger teaching.
-2. Prefer relevant overdue items, then weaker or older evidence.
-3. On a clear, non-urgent match, read [the teaching loop](references/teaching-loop.md) and make exactly one smallest useful learning move. Ask for a short prediction before explanation when safe. On ambiguity, stop silently.
-4. For urgent or blocking work, complete the task first; use one brief retrospective move only if still relevant.
-
-Honor `skip`, `pause`, and `just answer`. Never delay urgent work, promise unwritten continuity, or record progress without an observed attempt.
+Put the main answer first and English corrections at the bottom. Honor strict scope and length requests. Save meaningful observed attempts through the sibling `always-save-progress` skill before sending the final reply.

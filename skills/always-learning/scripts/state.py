@@ -18,6 +18,7 @@ IDENTIFIER = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ENTRY_HEADING = re.compile(r"(?m)^### `([^`]+)`[ \t]*$")
 FIELD = re.compile(r"(?m)^- ([A-Za-z ]+):[ \t]*(.*\S)[ \t]*$")
 SUBJECT_FILES = ("MISSION.md", "RESOURCES.md", "PLAN.md", "mastery.json", "events.jsonl")
+LEGACY_COMMANDS = ("status", "init-subject", "add-item", "record-review", "set-enabled", "validate")
 
 
 class StateError(Exception):
@@ -178,7 +179,10 @@ def read_sources(path):
 
 
 def read_objectives(path):
-    text = path.read_text(encoding="utf-8")
+    return parse_objectives(path.read_text(encoding="utf-8"), path)
+
+
+def parse_objectives(text, path):
     entries = entry_blocks(section_body(text, "Objectives", path), path, "objective")
     objectives = {}
     for identifier, fields in entries:
@@ -932,6 +936,10 @@ def migrate_subject(source, entry, enabled):
         "schema_version": storage.SCHEMA_VERSION, "targets": targets,
         "log_cursor": storage.log_cursor(log, len(events)),
     }
+    realized_targets = {target["id"] for target in targets}
+    planned = {identifier: objective["depends_on"] for identifier, objective in snapshot["objectives"].items()
+               if identifier not in realized_targets}
+    state["planned_dependencies"] = planned
     return subject, "\n".join(progress), state, log
 
 
@@ -953,6 +961,7 @@ def command_migrate(args):
 
 def build_parser():
     import evidence
+    import selection as routing
     import storage
 
     parser = argparse.ArgumentParser(prog="state.py")
@@ -1006,6 +1015,33 @@ def build_parser():
     locate = commands.add_parser("locate")
     locate.set_defaults(handler=lambda args: emit(storage.locate(args.config)))
 
+    routes = commands.add_parser("routes", help="list subject routing metadata")
+    routes.set_defaults(handler=lambda args: emit(routing.routes(args.config)))
+
+    select = commands.add_parser("select", help="list up to three eligible targets in selected subjects")
+    select.add_argument("--subject", action="append", required=True, metavar="ID",
+                        help="subject ID, repeat for more than one subject")
+    select.add_argument("--concept", action="append", default=[], metavar="HINT",
+                        help="quote one hint and repeat --concept for each additional hint")
+    select.add_argument("--limit", type=int, default=routing.MAX_CANDIDATES)
+    select.add_argument("--now")
+    select.add_argument("--practice", action="store_true",
+                        help="include targets that are not due when matching an attempt or requested practice")
+    select.set_defaults(handler=lambda args: emit(routing.select(
+        args.config, args.subject, args.concept, limit=args.limit, now=args.now, practice=args.practice,
+    )))
+
+    read_subject = commands.add_parser("read-subject", help="read a subject's goal, outcome and rules")
+    read_subject.add_argument("--subject", required=True)
+    read_subject.set_defaults(handler=lambda args: emit(routing.read_subject(args.config, args.subject)))
+
+    for command, active in (("pause", False), ("resume", True)):
+        control = commands.add_parser(command, help=f"{command} selected learning subjects")
+        control.add_argument("--subject", action="append", required=True)
+        control.set_defaults(handler=lambda args: emit(routing.set_subjects_enabled(
+            args.config, args.subject, args.active,
+        )), active=active)
+
     configure = commands.add_parser("configure")
     configure.add_argument("--path", required=True)
     configure.set_defaults(handler=lambda args: emit(storage.publish_store(args.path, args.config, [], attach=True)))
@@ -1023,8 +1059,11 @@ def build_parser():
         define.add_argument(f"--{flag}", required=True)
     for flag in ("criterion", "concept"):
         define.add_argument(f"--{flag}", action="append", required=True)
-    for flag in ("source", "dependency"):
-        define.add_argument(f"--{flag}", action="append", default=[])
+    define.add_argument("--source", action="append", default=[])
+    dependency = define.add_mutually_exclusive_group()
+    dependency.add_argument("--dependency", action="append", help="replace prerequisites with the listed IDs")
+    dependency.add_argument("--clear-dependencies", action="store_const", const=[], dest="dependency",
+                            help="remove all prerequisites")
     define.add_argument("--cue")
     define.add_argument("--update", action="store_true")
     define.set_defaults(handler=lambda args: emit(evidence.define_target(
@@ -1061,10 +1100,17 @@ def build_parser():
 
 
 def main():
-    from storage import StorageError
+    from storage import StorageError, locator_path
 
     parser = build_parser()
     args = parser.parse_args()
+    if args.command in LEGACY_COMMANDS:
+        if args.config is not None:
+            parser.error(f"{args.command} is a legacy command and does not accept --config; use routes for shared storage")
+        if args.home is None and locator_path().exists():
+            parser.error(f"{args.command} requires --home when shared storage is configured; use routes for shared storage")
+    elif args.home is not None:
+        parser.error(f"{args.command} uses shared storage; use --config instead of --home")
     if args.command == "set-enabled":
         args.enabled = not args.disabled
     try:

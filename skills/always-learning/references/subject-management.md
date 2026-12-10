@@ -1,25 +1,9 @@
 # Subject Management
 
-Create a subject only after the user expresses long-term learning intent. A one-off explanation is not enrollment.
+Use the sibling [once-start-learning skill](../../once-start-learning/SKILL.md) when the learner asks to enroll or choose the shared storage location. Its absolute path is `once-start-learning/SKILL.md` under the parent of the installed `always-learning` directory. A one-off explanation is insufficient for enrollment. If storage is unconfigured and the learner asks to practice or persist progress, finish their main task and offer setup. Continue once the learner chooses a location.
 
-Run every command below from this skill directory.
+Run the absolute `always-learning/scripts/state.py` path with Python 3 and `routes` to discover subject IDs and enabled status. For a relevant subject's goal, definition of done, and teaching rules, use `read-subject --subject <id>`. This returns the header only.
 
-## Start
+Use `pause --subject <id>` or `resume --subject <id>` to change one subject. Repeat `--subject` when the learner explicitly asks to change several. For all enrolled subjects, pass every ID from `routes`. Confirm the change after the helper succeeds.
 
-1. Capture the practical outcome. Ask one question only if it is missing.
-2. Run `python3 scripts/state.py init-subject`; use `--help` for the exact interface. If it fails, do not claim persistence.
-3. Complete the `Outcome`, `Success Criteria`, `Constraints`, and `Out of Scope` sections in `MISSION.md`.
-4. In `RESOURCES.md` → `Sources`, define each `### \`source-id\`` with `Link`, `Purpose`, and `Verified: YYYY-MM-DD`. Put unresolved gaps only in `Gaps`. Never invent a citation.
-5. In `PLAN.md` → `Objectives`, define each `### \`objective-id\`` with `Outcome`, comma-separated `Concepts`, and `Depends on` objective IDs or `none`.
-6. Run `python3 scripts/state.py add-item` for initial retrieval items. Each needs a planned objective ID, effortful prompt, answer criteria, concepts, and source IDs.
-7. Run `python3 scripts/state.py validate --subject <id> --activate`. Promise continuity only after it succeeds.
-8. Begin a short diagnostic, one question at a time. Diagnostic answers are evidence; generated explanations are not.
-
-Use the smallest source set that covers the current plan. If source access is unavailable, mark the gap and keep affected objectives in draft form.
-
-## Control
-
-- Pause or resume one subject with `python3 scripts/state.py set-enabled --subject <id> --disabled|--enabled`.
-- Pause or resume all subjects by omitting `--subject`.
-- Show progress from `python3 scripts/state.py status`, separating due reviews from demonstrated evidence.
-- Ask for confirmation before deleting learning state. The helper intentionally has no delete command.
+Pass the same explicit `--config` before each command in all sibling workflows. Report invalid configured storage without creating another store.

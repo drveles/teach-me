@@ -1036,6 +1036,15 @@ def build_parser():
     read_subject.add_argument("--subject", required=True)
     read_subject.set_defaults(handler=lambda args: emit(routing.read_subject(args.config, args.subject)))
 
+    list_targets = commands.add_parser("list-targets", help="list compact target metadata for one subject")
+    list_targets.add_argument("--subject", required=True)
+    list_targets.set_defaults(handler=lambda args: emit(routing.list_targets(args.config, args.subject)))
+
+    set_done = commands.add_parser("set-subject-done", help="fill a missing definition of done")
+    set_done.add_argument("--subject", required=True)
+    set_done.add_argument("--done", required=True)
+    set_done.set_defaults(handler=lambda args: emit(evidence.set_subject_done(args.config, args.subject, args.done)))
+
     recap_command = commands.add_parser("recap", help="summarize recorded learning evidence without writing")
     recap_command.add_argument("--subject", action="append", required=True, metavar="ID",
                                help="subject ID, repeat for more than one subject")
@@ -1086,6 +1095,13 @@ def build_parser():
     read_target.add_argument("--target", required=True)
     read_target.set_defaults(handler=lambda args: emit(evidence.read_target(
         args.config, args.subject, args.target,
+    )))
+
+    add_source = commands.add_parser("add-target-source", help="append a source reference without changing a target")
+    for flag in ("subject", "target", "source"):
+        add_source.add_argument(f"--{flag}", required=True)
+    add_source.set_defaults(handler=lambda args: emit(evidence.add_target_source(
+        args.config, args.subject, args.target, args.source,
     )))
 
     record = commands.add_parser("record-evidence")

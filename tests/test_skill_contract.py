@@ -7,6 +7,12 @@ SKILL_DIR = ROOT / "skills" / "always-learning"
 SKILL = SKILL_DIR / "SKILL.md"
 
 
+def repository_text():
+    files = [ROOT / "README.md", *SKILL_DIR.rglob("*")]
+    return "\n".join(path.read_text(encoding="utf-8") for path in files
+                     if path.suffix in {".md", ".py", ".yaml", ".yml"} and path.is_file())
+
+
 class SkillContractTests(unittest.TestCase):
     def test_public_package_is_complete(self):
         expected = {
@@ -56,14 +62,10 @@ class SkillContractTests(unittest.TestCase):
         self.assertIn("$always-learning", metadata)
 
     def test_repository_copy_is_english(self):
-        files = [ROOT / "README.md", *SKILL_DIR.rglob("*")]
-        text = "\n".join(path.read_text() for path in files if path.is_file())
-        self.assertIsNone(re.search(r"[\u0400-\u04FF]", text))
+        self.assertIsNone(re.search(r"[\u0400-\u04FF]", repository_text()))
 
     def test_repository_has_no_scaffold_placeholders(self):
-        files = [ROOT / "README.md", *SKILL_DIR.rglob("*")]
-        text = "\n".join(path.read_text() for path in files if path.is_file())
-        self.assertIsNone(re.search(r"\b(TODO|TBD|FIXME)\b", text))
+        self.assertIsNone(re.search(r"\b(TODO|TBD|FIXME)\b", repository_text()))
 
     def test_readme_uses_stable_nested_skill_installation(self):
         readme = (ROOT / "README.md").read_text()

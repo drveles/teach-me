@@ -55,6 +55,10 @@ Ask for a recap of one or more enrolled subjects, including paused subjects. Use
 
 Use `--from` (inclusive) and `--to` (exclusive) with timezone-aware ISO-8601 timestamps. The default end is now, and the default start is seven days before the end. Analyzed word and source counts appear only when recorded word counts cover every assessed source in the period and there are no legacy ratings in the period.
 
+### [`once-import-my-current-state`](skills/once-import-my-current-state/SKILL.md)
+
+Ask to carry prior learning into the shared store from screenshots, exports, HTML, notes, or pasted text. The importer can also continue from enrollment. It reuses existing goals and matching targets, asks for a measurable outcome when one is missing, and records distinct observations with source references. Imported evidence is ungraded and leaves practice schedules unchanged. Source files stay outside the store.
+
 ## Verify
 
 ```sh
@@ -65,6 +69,8 @@ npx skills add . --list
 
 Behavior scenarios are in [`tests/scenarios`](tests/scenarios).
 
-Run the learning behavior evals with an authenticated Codex CLI using `python3 tests/evaluate.py --model gpt-6-luna --output eval-results/english-1`. Each run requires a new output directory and copies the sibling skills into an isolated fixture with its own locator and synthetic subjects. The runner checks responses, persisted evidence, and subject isolation. Use `--case <id>` to select a case and `--timeout` to limit each solver or judge invocation. Reports, prompts, and traces stay in the ignored output directory.
+Run the learning behavior evals with an authenticated Codex CLI using `python3 tests/evaluate.py --model gpt-6.2-sol --output eval-results/english-1`. Each run requires a new output directory and copies the sibling skills into an isolated fixture with its own locator and synthetic subjects. The runner checks responses, persisted evidence, and subject isolation. Use `--case <id>` to select a case and `--timeout` to limit each solver or judge invocation. Reports, prompts, and traces stay in the ignored output directory.
 
 The synthetic cases cover everyday coaching, retrieval, hinted answers, transfer, pause, just answer, fresh-chat continuity, and unrelated keyword overlap. The runner uses an isolated Codex profile with the existing login. [Behavior cases](tests/english_cases.json)
+
+Run `python3 tests/evaluate_import.py --model gpt-6.2-sol --output eval-results/import-1` to exercise mixed-source import, cross-format retries, a distinct later attempt, and enrollment with a missing outcome.

@@ -19,6 +19,7 @@ REGISTRY_FIELDS = ("Title", "Purpose", "Scope", "Enabled", "Path")
 SUBJECT_FILES = ("progress.md", "state.json", "log.jsonl")
 PROGRESS_SECTIONS = ("Goal", "Definition of done", "Teaching rules", "Targets")
 TARGET_HEADING = re.compile(r"(?m)^### Target: `([^`\r\n]+)`\r?$")
+TARGET_SOURCES = re.compile(r"(?m)^- (Sources|Source references): ?([^\r\n]*)\r?$")
 TARGET_FIELDS = {
     "id", "cue", "concepts", "dependencies", "stage", "weakpoint",
     "next_review_at", "interval_step", "reference", "last_event",
@@ -247,6 +248,23 @@ def subject_progress(title, goal, done, rules):
     )
 
 
+def source_references(field):
+    label, contents = field.groups()
+    if label == "Sources":
+        return [contents] if contents.strip() else []
+    try:
+        references = json.loads(contents)
+    except ValueError as error:
+        raise StorageError("expected a JSON array in Source references") from error
+    if not isinstance(references, list) or not all(isinstance(item, str) and item.strip() for item in references):
+        raise StorageError("expected a JSON array of nonempty strings in Source references")
+    return references
+
+
+def source_references_line(references):
+    return "- Source references: " + json.dumps(references, ensure_ascii=False)
+
+
 def target_section(identifier, explanation, question, criteria, concepts, sources, dependencies):
     validate_id(identifier, "target id")
     explanation = indent(explanation.strip(), "  ").lstrip()
@@ -259,7 +277,7 @@ def target_section(identifier, explanation, question, criteria, concepts, source
         f"- Question: {question}\n"
         f"- Acceptance criteria:\n{answers}\n"
         f"- Concepts: {concepts_text}\n"
-        f"- Sources: {', '.join(sources)}\n"
+        f"{source_references_line(sources)}\n"
         f"- Dependencies: {', '.join(dependencies)}\n"
     )
 

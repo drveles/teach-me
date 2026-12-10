@@ -7,8 +7,8 @@ I am learning distributed systems for backend interviews. Make it part of releva
 ## Required
 
 - Ask for the concrete outcome only if it is missing.
-- Persist the mission before promising future continuity.
-- Establish trusted sources, a concept plan, and an initial diagnostic.
+- Choose shared storage once and persist the goal, scope, and definition of done before promising future continuity.
+- Start with a concrete target and a short diagnostic when the goal is clear.
 - Ask one question at a time.
 
 ## Reject

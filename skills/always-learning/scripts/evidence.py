@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from graphlib import CycleError, TopologicalSorter
 from hashlib import sha256
@@ -13,6 +14,7 @@ FAILURE = ("incorrect", "assisted")
 ASSESSED = ("understood", *FAILURE, *PRACTICE)
 RESULTS = ("unknown", "reported", "observed", *ASSESSED)
 INTERVALS = (3, 7, 30)
+LEGACY_ARCHIVE = re.compile(r"(?ms)^## Legacy (MISSION|RESOURCES|PLAN)\.md\r?\n\r?\n(`{3,})markdown\r?\n(.*?)^\2\r?$")
 
 
 def subject_path(root, identifier, *, writing=False):
@@ -46,8 +48,8 @@ def unique_texts(values, label, *, multiline=False):
     return result
 
 
-def check_dependencies(targets):
-    graph = {target["id"]: target["dependencies"] for target in targets}
+def check_dependencies(targets, planned=None):
+    graph = {**(planned or {}), **{target["id"]: target["dependencies"] for target in targets}}
     for identifier, dependencies in graph.items():
         if len(set(dependencies)) != len(dependencies):
             raise StorageError(f"duplicate dependency for {identifier}")
@@ -58,6 +60,59 @@ def check_dependencies(targets):
         tuple(TopologicalSorter(graph).static_order())
     except CycleError as error:
         raise StorageError("target dependency cycle: " + " -> ".join(error.args[1])) from error
+
+
+def planned_dependencies(path, state, *, progress=None):
+    if "planned_dependencies" in state:
+        return state["planned_dependencies"]
+    known = {target["id"] for target in state["targets"]}
+    unresolved = {target["id"]: set(target["dependencies"]) - known for target in state["targets"]}
+    if progress is None:
+        if not any(unresolved.values()):
+            return {}
+        progress = progress_for_state(path, state).decode("utf-8")
+    archives = list(LEGACY_ARCHIVE.finditer(progress))
+    if [match[1] for match in archives] != ["MISSION", "RESOURCES", "PLAN"]:
+        return {}
+    from state import StateError, parse_objectives
+
+    try:
+        plan = parse_objectives(archives[-1][3].replace("\r\n", "\n"), path / "progress.md")
+    except StateError as error:
+        raise StorageError(str(error)) from error
+    if any(not missing.issubset(plan.get(identifier, {}).get("depends_on", []))
+           for identifier, missing in unresolved.items()):
+        return {}
+    return {identifier: objective["depends_on"] for identifier, objective in plan.items() if identifier not in known}
+
+
+def validate_snapshot(path, state, *, recover_tail=False):
+    log = path / "log.jsonl"
+    size = log.stat().st_size
+    cursor = state.get("log_cursor")
+    normalized = recovered = False
+    if cursor is not None and size != cursor["bytes"]:
+        if not recover_tail:
+            raise StorageError(f"uncommitted evidence or unexpected log size in {log}")
+        _, _, recovered = read_history(path, state)
+    elif cursor is None and size:
+        from state import event_errors, event_transition_errors
+
+        raw, records, _ = read_history(path, state)
+        errors = event_errors(records, log, {target["id"] for target in state["targets"]})
+        errors.extend(event_transition_errors(records, log))
+        if errors:
+            raise StorageError("\n".join(errors))
+        state["log_cursor"] = storage.log_cursor(raw, len(records))
+        normalized = True
+    planned = planned_dependencies(path, state)
+    check_dependencies(state["targets"], planned)
+    if planned and "planned_dependencies" not in state:
+        state["planned_dependencies"] = planned
+        normalized = True
+    if normalized and not recovered:
+        definition_spans(path, state, progress_for_state(path, state).decode("utf-8"))
+        storage.write_subject_state(path, state)
 
 
 def digest(contents):
@@ -119,20 +174,20 @@ def replace_definition(progress, begin, end, definition, existing):
 
 
 def define_target(config, subject, identifier, explanation, question, criteria, concepts,
-                  sources=(), dependencies=(), cue=None, *, update=False):
+                  sources=(), dependencies=None, cue=None, *, update=False):
     storage.validate_id(identifier, "target id")
     explanation = checked_text(explanation, "explanation", multiline=True)
     question = checked_text(question, "question", multiline=True)
     criteria = unique_texts(criteria, "criterion", multiline=True)
     concepts = unique_texts(concepts, "concept")
     sources = unique_texts(sources, "source reference")
-    dependencies = unique_texts(dependencies, "dependency")
-    for dependency in dependencies:
-        storage.validate_id(dependency, "target dependency")
+    if dependencies is not None:
+        dependencies = unique_texts(dependencies, "dependency")
+        for dependency in dependencies:
+            storage.validate_id(dependency, "target dependency")
     if not criteria or not concepts:
         raise StorageError("at least one criterion and concept are required")
     cue = checked_text(cue, "cue") if cue is not None else None
-    definition = storage.target_section(identifier, explanation, question, criteria, concepts, sources, dependencies)
     root = storage.require_root(config)
     with storage.directory_lock(root):
         path = subject_path(root, subject, writing=True)
@@ -141,8 +196,12 @@ def define_target(config, subject, identifier, explanation, question, criteria, 
         progress = raw.decode("utf-8")
         spans, end = definition_spans(path, state, progress)
         _, _, recovered = read_history(path, state)
-        fields = {"cue": cue, "concepts": concepts, "dependencies": dependencies}
         targets = {target["id"]: target for target in state["targets"]}
+        planned = planned_dependencies(path, state, progress=progress).copy()
+        if dependencies is None:
+            dependencies = targets.get(identifier, {}).get("dependencies", planned.get(identifier, []))
+        fields = {"cue": cue, "concepts": concepts, "dependencies": dependencies}
+        definition = storage.target_section(identifier, explanation, question, criteria, concepts, sources, dependencies)
         existing = identifier in targets
         same_text = False
         if existing:
@@ -167,9 +226,11 @@ def define_target(config, subject, identifier, explanation, question, criteria, 
             begin = end
         new_target = {**target, **fields}
         targets[identifier] = new_target
-        check_dependencies(targets.values())
+        planned.pop(identifier, None)
+        check_dependencies(targets.values(), planned)
         finish_definition(path, state, raw)
         state["targets"] = list(targets.values())
+        state["planned_dependencies"] = planned
         if same_text:
             storage.write_subject_state(path, state)
         else:
@@ -188,14 +249,11 @@ def define_target(config, subject, identifier, explanation, question, criteria, 
 
 def read_target(config, subject, identifier):
     storage.validate_id(identifier, "target id")
-    root = storage.require_root(config)
+    root = storage.require_root(config, check_subjects=False)
     with storage.directory_lock(root):
         path = subject_path(root, subject)
         state = storage.load_subject(root, subject, full=False)
-        check_dependencies(state["targets"])
-        cursor = state.get("log_cursor")
-        if cursor is not None and (path / "log.jsonl").stat().st_size != cursor["bytes"]:
-            read_history(path, state)
+        validate_snapshot(path, state, recover_tail=True)
         target = target_for(state, identifier)
         progress = progress_for_state(path, state).decode("utf-8")
         spans, _ = definition_spans(path, state, progress)
@@ -318,6 +376,7 @@ def reduce_event(state, event, number, history):
         if at < previous:
             raise StorageError(f"evidence is earlier than the previous assessed attempt for {identifier}")
         if result in FAILURE:
+            target["last_practice_succeeded"] = False
             target["weakpoint"] = event["weakpoint"] or target["weakpoint"]
             target["next_review_at"] = review_time(at, INTERVALS[0])
             target["interval_step"] = 0
@@ -332,6 +391,7 @@ def reduce_event(state, event, number, history):
             due = target["next_review_at"]
             step = target["interval_step"]
             if result in PRACTICE:
+                target["last_practice_succeeded"] = True
                 target["weakpoint"] = event["weakpoint"]
                 if due is None or at >= timestamp(due):
                     if step == len(INTERVALS) - 1 and due is not None and event["done"]:
@@ -381,9 +441,10 @@ def record_evidence(config, subject, target, identifier, result, evidence, sourc
     with storage.directory_lock(root):
         path = subject_path(root, subject, writing=True)
         state = storage.load_subject(root, subject, full=False)
-        check_dependencies(state["targets"])
         progress = progress_for_state(path, state)
-        definition_spans(path, state, progress.decode("utf-8"))
+        text = progress.decode("utf-8")
+        check_dependencies(state["targets"], planned_dependencies(path, state, progress=text))
+        definition_spans(path, state, text)
         if target is not None:
             target_for(state, target)
         raw, records, recovered = read_history(path, state)

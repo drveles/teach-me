@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -100,6 +101,15 @@ class SharedStorageTests(unittest.TestCase):
         (subject / "events.jsonl").write_text(json.dumps(event) + "\n")
         return legacy
 
+    def attach_migration_fixture(self, revision):
+        fixtures = json.loads((ROOT / "tests/fixtures/migrated_stores.json").read_text())
+        for name, contents in fixtures[revision].items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(contents.encode("utf-8"))
+        self.configure()
+        return self.root / "subjects/go"
+
     def define(self, identifier="channels", *extra, question="Who closes the channel?", check=True):
         return self.run_cli(
             "define-target", "--subject", "go", "--id", identifier,
@@ -138,6 +148,19 @@ class SharedStorageTests(unittest.TestCase):
         with patch.object(storage, "write_json", side_effect=OSError("interrupted state write")):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 args.handler(args)
+
+    def test_select_does_not_return_stale_reviews_after_interrupted_save(self):
+        self.setup_target()
+        self.interrupt_evidence("incorrect")
+        original = self.snapshot(self.root)
+        self.assertIn("uncommitted evidence", self.run_cli(
+            "select", "--subject", "go", "--now", "2026-01-02T10:00:00Z", check=False,
+        ))
+        self.assertEqual(self.snapshot(self.root), original)
+        self.assertEqual(self.target()["target"]["next_review_at"], "2026-01-04T10:00:00Z")
+        self.record("retry", "incorrect", "2026-01-01T10:00:00Z")
+        self.assertEqual(self.run_cli("select", "--subject", "go", "--now", "2026-01-02T10:00:00Z"),
+                         {"candidates": []})
 
     def test_defining_and_explicitly_updating_a_target_preserves_progress(self):
         subject = self.setup_target()
@@ -541,7 +564,7 @@ class SharedStorageTests(unittest.TestCase):
             state = json.loads((path / "state.json").read_text())
             self.assertRegex(state.pop("checksum"), r"^[a-f0-9]{64}$")
             self.assertEqual(state, {
-                "schema_version": 1, "targets": [],
+                "schema_version": 1, "targets": [], "planned_dependencies": {},
                 "log_cursor": {
                     "bytes": 0, "records": 0,
                     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -635,6 +658,94 @@ class SharedStorageTests(unittest.TestCase):
         self.assertEqual(targets["channels"]["dependencies"], ["goroutines"])
         self.assertEqual(self.snapshot(legacy), original)
 
+    def test_select_indexes_cursorless_migration_without_changing_evidence(self):
+        import selection
+
+        subject = self.attach_migration_fixture("fdbe2cc")
+        original = self.snapshot(subject)
+        candidates = self.run_cli("select", "--subject", "go", "--concept", "goroutines",
+                                  "--now", "2026-10-10T00:00:00Z")["candidates"]
+        self.assertEqual([(target["target_id"], target["next_review_at"]) for target in candidates],
+                         [("goroutines", "2026-10-02T10:00:00Z")])
+        current = self.snapshot(subject)
+        old_state = json.loads(original.pop(Path("state.json")))
+        new_state = json.loads(current.pop(Path("state.json")))
+        self.assertEqual(current, original)
+        self.assertEqual(new_state["targets"], old_state["targets"])
+        self.assertEqual(new_state["log_cursor"]["bytes"], len(original[Path("log.jsonl")]))
+        self.assertEqual(new_state["log_cursor"]["records"], 1)
+        open_file = Path.open
+
+        def compact_only(path, *args, **kwargs):
+            if path.parent == subject:
+                self.assertEqual(path.name, "state.json")
+            return open_file(path, *args, **kwargs)
+
+        with patch.object(Path, "open", compact_only):
+            self.assertEqual(selection.select(self.config, ["go"], ["goroutines"], now="2026-10-10T00:00:00Z"),
+                             {"candidates": candidates})
+
+    def test_explicit_config_cannot_fall_through_to_legacy_storage(self):
+        self.setup_target()
+        legacy = self.legacy_store()
+        before_legacy, before_current = self.snapshot(legacy), self.snapshot(self.root)
+        with patch.dict(os.environ, {"ALWAYS_LEARNING_HOME": str(legacy)}):
+            self.assertIn("--config", self.run_cli("set-enabled", "--disabled", check=False))
+        self.assertIn("--home", self.run_cli("--home", str(legacy), "pause", "--subject", "go", check=False))
+        self.assertEqual(self.snapshot(legacy), before_legacy)
+        self.assertEqual(self.snapshot(self.root), before_current)
+
+    def test_active_shared_locator_blocks_implicit_legacy_commands(self):
+        import state
+        import storage
+
+        self.setup_target()
+        legacy = self.legacy_store()
+        original = self.snapshot(legacy)
+        with patch.dict(os.environ, {"ALWAYS_LEARNING_HOME": str(legacy)}), \
+                patch.object(storage, "locator_path", return_value=self.config), \
+                patch.object(sys, "argv", ["state.py", "set-enabled", "--disabled"]):
+            with self.assertRaises(SystemExit) as failure:
+                state.main()
+        self.assertEqual(failure.exception.code, 2)
+        self.assertEqual(self.snapshot(legacy), original)
+
+    def test_select_does_not_index_modern_events_with_a_missing_cursor(self):
+        import storage
+
+        subject = self.setup_target()
+        self.record("initial", "independent", "2026-01-01T10:00:00Z")
+        compact = json.loads((subject / "state.json").read_text())
+        del compact["log_cursor"]
+        storage.write_subject_state(subject, compact)
+        original = self.snapshot(subject)
+        self.assertIn("missing cursor for evidence log", self.run_cli("select", "--subject", "go", check=False))
+        self.assertEqual(self.snapshot(subject), original)
+
+    def test_read_target_indexes_planned_dependencies_from_older_migration(self):
+        subject = self.attach_migration_fixture("9da2588")
+        result = self.run_cli("read-target", "--subject", "go", "--target", "goroutines")
+        self.assertIn("How do goroutines work?", result["definition"])
+        compact = json.loads((subject / "state.json").read_text())
+        self.assertEqual(compact["planned_dependencies"], {"buffers": ["messages"], "messages": []})
+
+    def test_select_keeps_older_planned_dependencies_blocked(self):
+        self.attach_migration_fixture("9da2588")
+        args = ("select", "--subject", "go", "--now", "2026-10-10T00:00:00Z")
+        self.assertEqual([item["target_id"] for item in self.run_cli(*args)["candidates"]], ["goroutines"])
+        self.assertEqual(self.run_cli(*args, "--concept", "channels"), {"candidates": []})
+
+    def test_archived_plan_cannot_validate_an_unrelated_missing_edge(self):
+        import storage
+
+        subject = self.attach_migration_fixture("9da2588")
+        compact = json.loads((subject / "state.json").read_text())
+        next(target for target in compact["targets"] if target["id"] == "channels")["dependencies"] = ["messages"]
+        storage.write_subject_state(subject, compact)
+        original = self.snapshot(subject)
+        self.assertIn("unknown dependency messages", self.run_cli("select", "--subject", "go", check=False))
+        self.assertEqual(self.snapshot(subject), original)
+
     def test_migration_accepts_unreviewed_item_without_optional_rating(self):
         legacy = self.legacy_store()
         mastery = legacy / "subjects" / "go" / "mastery.json"
@@ -644,6 +755,53 @@ class SharedStorageTests(unittest.TestCase):
         self.run_cli("migrate", "--from", str(legacy), "--to", str(self.root))
         state = self.root / "subjects" / "go" / "state.json"
         self.assertEqual(json.loads(state.read_text())["targets"][1]["stage"], "Unknown")
+
+    def test_migration_keeps_a_planned_prerequisite_blocked_without_hiding_other_targets(self):
+        legacy = self.legacy_store()
+        plan = legacy / "subjects" / "go" / "PLAN.md"
+        plan.write_text(plan.read_text().replace("Depends on: goroutines", "Depends on: buffers")
+                        + "\n### `buffers`\n\n- Outcome: Explain channel buffering.\n"
+                          "- Concepts: buffers\n- Depends on: none\n")
+        self.run_cli("migrate", "--from", str(legacy), "--to", str(self.root))
+        candidates = self.run_cli("select", "--subject", "go", "--concept", "goroutines",
+                                  "--now", "2026-10-10T00:00:00Z")["candidates"]
+        self.assertEqual([candidate["target_id"] for candidate in candidates], ["goroutines"])
+        self.assertIn("How do goroutines work?", self.run_cli(
+            "read-target", "--subject", "go", "--target", "goroutines",
+        )["definition"])
+        self.assertEqual(self.run_cli("select", "--subject", "go", "--concept", "channels",
+                                      "--now", "2026-10-10T00:00:00Z"), {"candidates": []})
+        self.assertIn("dependency cycle", self.define("buffers", "--dependency", "channels", check=False))
+        self.define("buffers")
+        self.run_cli("record-evidence", "--subject", "go", "--target", "buffers",
+                     "--event-id", "buffer-practice", "--source", "fixture-review", "--result", "independent",
+                     "--evidence", "Explained buffering.", "--at", "2026-10-08T10:00:00Z")
+        candidates = self.run_cli("select", "--subject", "go", "--concept", "channels",
+                                  "--now", "2026-10-10T00:00:00Z")["candidates"]
+        self.assertEqual([candidate["target_id"] for candidate in candidates], ["channels"])
+
+    def test_materializing_planned_target_preserves_its_inherited_dependencies(self):
+        legacy = self.legacy_store()
+        plan = legacy / "subjects/go/PLAN.md"
+        plan.write_text(plan.read_text().replace("Depends on: goroutines", "Depends on: buffers")
+                        + "\n### `buffers`\n\n- Outcome: Explain channel buffering.\n"
+                          "- Concepts: buffers\n- Depends on: messages\n"
+                          "\n### `messages`\n\n- Outcome: Explain message delivery.\n"
+                          "- Concepts: messages\n- Depends on: none\n")
+        self.run_cli("migrate", "--from", str(legacy), "--to", str(self.root))
+        self.assertEqual(self.define("buffers")["dependencies"], ["messages"])
+        target = self.run_cli("read-target", "--subject", "go", "--target", "buffers")
+        self.assertIn("- Dependencies: messages\n", target["definition"])
+        self.assertEqual(self.run_cli("select", "--subject", "go", "--concept", "buffers"), {"candidates": []})
+
+    def test_updating_definition_keeps_dependencies_unless_cleared_explicitly(self):
+        self.setup_target()
+        self.define("closures", "--dependency", "channels")
+        self.assertEqual(self.define("closures", "--update", question="Who owns closure?")["dependencies"],
+                         ["channels"])
+        target = self.run_cli("read-target", "--subject", "go", "--target", "closures")
+        self.assertIn("- Dependencies: channels\n", target["definition"])
+        self.assertEqual(self.define("closures", "--update", "--clear-dependencies")["dependencies"], [])
 
     def test_migration_preserves_raw_markdown_and_ignores_legacy_target_headings(self):
         legacy = self.legacy_store()

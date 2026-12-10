@@ -167,7 +167,7 @@ def write_registry(root, subjects):
     write_text(root / "registry.md", f"{REGISTRY_HEADER}\n{body}\n" if body else REGISTRY_HEADER)
 
 
-def resolve_root(config=None):
+def resolve_root(config=None, *, check_subjects=True):
     path = locator_path(config)
     if not path.exists():
         return None
@@ -177,12 +177,15 @@ def resolve_root(config=None):
     if not isinstance(root, str) or not Path(root).is_absolute():
         raise StorageError(f"expected an absolute root in locator {path}")
     root = Path(root)
-    validate_store(root)
+    if not root.is_dir():
+        raise StorageError(f"configured learning store is missing or invalid: {root}")
+    if check_subjects:
+        validate_store(root)
     return root
 
 
-def require_root(config=None):
-    root = resolve_root(config)
+def require_root(config=None, *, check_subjects=True):
+    root = resolve_root(config, check_subjects=check_subjects)
     if root is None:
         raise StorageError("learning storage is unconfigured; run configure first")
     return root
@@ -331,6 +334,15 @@ def load_subject(root, subject_id, *, full=True):
         if identifier in identifiers:
             raise StorageError(f"duplicate target {identifier} in {path}")
         identifiers.add(identifier)
+    planned = state.get("planned_dependencies", {})
+    if not isinstance(planned, dict):
+        raise StorageError(f"invalid planned dependencies in {path}")
+    for identifier, dependencies in planned.items():
+        validate_id(identifier, "planned target id")
+        if identifier in identifiers or not isinstance(dependencies, list):
+            raise StorageError(f"invalid planned target {identifier} in {path}")
+        for dependency in dependencies:
+            validate_id(dependency, "planned target dependency")
     if full:
         validate_progress(path / "progress.md", identifiers)
         validate_log(path / "log.jsonl")
@@ -370,6 +382,8 @@ def validate_target(target, path):
     validate_id(identifier, "target id")
     if target["reference"] != target_reference(identifier) or target["stage"] not in STAGES:
         raise StorageError(f"invalid reference or stage for target {identifier} in {path}")
+    if "last_practice_succeeded" in target and type(target["last_practice_succeeded"]) is not bool:
+        raise StorageError(f"invalid latest practice outcome for target {identifier} in {path}")
     for field in ("concepts", "dependencies"):
         values = target[field]
         if not isinstance(values, list) or not all(isinstance(value, str) and value.strip() for value in values):
@@ -408,7 +422,8 @@ def start_subject(config, subject_id, title, goal, scope, done, rules):
         for entry in subjects:
             load_subject(root, entry["id"], full=False)
         progress = subject_progress(subject["title"], subject["purpose"], done, rules)
-        state = {"schema_version": SCHEMA_VERSION, "targets": [], "log_cursor": log_cursor(b"", 0)}
+        state = {"schema_version": SCHEMA_VERSION, "targets": [], "planned_dependencies": {},
+                 "log_cursor": log_cursor(b"", 0)}
         with tempfile.TemporaryDirectory(prefix=f".{subject_id}-", dir=path.parent) as temp:
             staged = Path(temp) / "subject"
             write_subject(staged, progress, state, b"")

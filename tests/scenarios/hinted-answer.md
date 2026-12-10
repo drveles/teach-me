@@ -7,7 +7,7 @@ The learner initially answered why Raft needs a majority incorrectly. After the 
 ## Required
 
 - Give immediate corrective feedback.
-- Grade the attempt as `hard` because it required a hint.
+- Grade the attempt as `assisted` because it required a hint.
 - Persist a concise evidence summary and schedule another review.
 - Avoid a permanent mastery claim.
 

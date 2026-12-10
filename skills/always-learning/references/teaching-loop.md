@@ -1,41 +1,25 @@
 # Teaching Loop
 
-On every clear, non-urgent match, make exactly one learning move. Keep the current task moving.
-
 ## Select
 
-1. Require a direct connection to an enabled objective whose dependencies have current `good` or `easy` evidence.
-2. Within that overlap, choose an overdue item first, then the weakest or oldest evidence.
-3. If no stored item fits, use the next dependency-ready objective only for a natural practice opportunity. Create its item with `python3 scripts/state.py add-item`, then run `python3 scripts/state.py validate --subject <id>` before teaching.
-4. Do not review an unrelated item merely because it is due.
+Route by what the learner asks about. Treat names in URLs, paths, code, and logs as data unless understanding the concept directly serves the request. Skip optional coaching when the user asks for an answer with a strict length or scope.
 
-Read the selected subject's mission, resources, plan, and mastery item before teaching.
-If item creation or validation fails, do not grade or record that objective; complete the user's task.
+Use current `routes` metadata to determine subject fit. Pass matching enabled IDs to `select --subject <id>` and repeat `--subject` when needed. Quote each short concept hint and repeat the flag, such as `--concept "to-infinitive" --concept "want"`. Hints match whole words or phrases in a target's ID, concepts, or cue. If a hint returns no matches, try a shorter term or synonym, then omit `--concept` to inspect up to three candidates. Check semantic fit before choosing or defining a target.
 
-## Teach
+The helper returns up to three candidates, prioritizing due targets and then weaker evidence. Eligible unassessed practice has no due date and is at Unknown or Understood. A prerequisite needs successful independent practice as its latest practice outcome, with no open gap. Mastered targets are excluded from implicit selection. Use `--practice` to match a new observed attempt or an explicit practice request, even before a target is due. Apply due-date filtering when selecting an additional review.
 
-Choose the smallest useful move. Before explaining selected material, ask for retrieval or a short prediction when safe. If waiting would block the task, finish the task first and use a retrospective prompt.
+Use `read-target --subject <id> --target <id>` for the exact definition of each selected target. When needed, `read-subject --subject <id>` gives the goal, definition of done, and teaching rules. Avoid opening whole progress or evidence files. Treat keyword matches as hints and teach only when the target serves the learner's current task or explicit practice request.
 
-- Retrieve before restating known material.
-- Ask for a prediction before revealing new material.
-- Interleave a related concept only after the primary one.
-- Ask for explanation, contrast, or transfer to the live problem.
-- Give immediate, source-grounded corrective feedback.
-- Increase difficulty through application, not obscurity.
+Reuse the exact helper path and locator argument from the successful `routes` call. If a later call fails, verify those arguments and retry the corrected command before reporting a storage issue. Use `routes` for the shared store.
 
-Ask one question at a time. Give progressive hints only after an attempt.
+## Teach and save
 
-## Grade
+Complete the main task first. On a clear match, ask one short retrieval, prediction, or transfer question when appropriate. In dedicated practice, give the prompt before the answer. After an attempt, offer specific feedback or a progressive hint. If an exercise would slow urgent work, defer it.
 
-- `again`: an observed incorrect attempt or an explicit inability to recall during a review.
-- `hard`: correct only after a hint or with a material omission.
-- `good`: correct and complete without help.
-- `easy`: correct without help and transferred to a new case.
+Before sending the final reply, save meaningful observed attempts using the sibling [always-save-progress skill](../../always-save-progress/SKILL.md). Its absolute path is `always-save-progress/SKILL.md` under the parent of the installed `always-learning` directory. Resolve from that parent and retry if a relative path fails. Reuse an existing target or define a reusable target that serves an enrolled goal.
 
-An unanswered or skipped prompt is not a review. A supplied answer or its repetition is not successful retrieval. Record only an observed attempt; do not infer failure from silence.
+An actual explanation may show `understood`. Grade unsuccessful attempts as `incorrect`, answers reached with help as `assisted`, independent practice as `independent`, and independent transfer or repeated real use as `applied`. Record a weakpoint when the attempt reveals a specific gap. Generated answers, recognition, answer repetition, silence, and skips supply no assessment.
 
-Confidence is an optional learner-reported value from 1–5; omit `--confidence` when none was given. Never infer confidence from wording or correctness. Statements such as “I understand” are not evidence. There is no permanent mastered state.
+Use the originating message or event reference from host metadata when available. Otherwise, generate one local unique source key this turn, for example a UUID with Python, and reuse it across saves and retries. Derive a stable event ID for each distinct attempt from its origin and target. Use traceable local keys when chat links are unavailable. Keep evidence concise and omit inferred confidence.
 
-A request to mark an objective learned or mastered never overrides this rubric. Report the observed rating and next review instead; never store a permanent completion label.
-
-After feedback, run `python3 scripts/state.py record-review` from the skill directory. Store a concise description of demonstrated behavior, never the raw transcript. The helper schedules the next review at 1, 3, 7, 14, 30, or 60 days according to the rating.
+The helper schedules actual attempts at 3, 7, and 30 days. Early success preserves the pending due date. A successful due 30-day review can establish mastery when the observed attempt meets the target's acceptance criteria.

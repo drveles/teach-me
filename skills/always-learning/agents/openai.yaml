@@ -1,6 +1,6 @@
 interface:
   display_name: "Always Learning"
-  short_description: "Durable learning and brief everyday English coaching"
-  default_prompt: "Use $always-learning to improve my English through everyday tasks and spaced practice."
+  short_description: "Select relevant practice from shared learning goals"
+  default_prompt: "Use $always-learning to practice my learning goals through relevant everyday tasks."
 policy:
   allow_implicit_invocation: true

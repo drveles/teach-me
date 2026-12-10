@@ -6,6 +6,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from textwrap import indent
 
@@ -17,11 +18,12 @@ REGISTRY_HEADER = f"# Learning registry\n\nSchema version: {SCHEMA_VERSION}\n"
 REGISTRY_FIELDS = ("Title", "Purpose", "Scope", "Enabled", "Path")
 SUBJECT_FILES = ("progress.md", "state.json", "log.jsonl")
 PROGRESS_SECTIONS = ("Goal", "Definition of done", "Teaching rules", "Targets")
-TARGET_HEADING = re.compile(r"(?m)^### Target: `([a-z0-9-]+)`$")
+TARGET_HEADING = re.compile(r"(?m)^### Target: `([^`\r\n]+)`\r?$")
 TARGET_FIELDS = {
     "id", "cue", "concepts", "dependencies", "stage", "weakpoint",
     "next_review_at", "interval_step", "reference", "last_event",
 }
+SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
 class StorageError(Exception):
@@ -58,9 +60,13 @@ def validate_version(value, label):
 
 
 def write_text(path, value):
+    write_bytes(path, value.encode("utf-8"))
+
+
+def write_bytes(path, value):
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        with os.fdopen(descriptor, "wb") as stream:
             stream.write(value)
             stream.flush()
             os.fsync(stream.fileno())
@@ -71,6 +77,20 @@ def write_text(path, value):
 
 def write_json(path, value):
     write_text(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+def json_checksum(value):
+    fields = {key: member for key, member in value.items() if key != "checksum"}
+    return sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def write_subject_state(path, state):
+    state["checksum"] = json_checksum(state)
+    write_json(path / "state.json", state)
+
+
+def log_cursor(contents, records):
+    return {"bytes": len(contents), "sha256": sha256(contents).hexdigest(), "records": records}
 
 
 @contextmanager
@@ -248,7 +268,7 @@ def target_reference(identifier):
 def write_subject(path, progress, state, log):
     path.mkdir()
     (path / "progress.md").write_text(progress, encoding="utf-8")
-    write_json(path / "state.json", state)
+    write_subject_state(path, state)
     (path / "log.jsonl").write_bytes(log)
 
 
@@ -292,6 +312,18 @@ def load_subject(root, subject_id, *, full=True):
     targets = state.get("targets")
     if not isinstance(targets, list):
         raise StorageError(f"expected a targets list in {path / 'state.json'}")
+    if "log_cursor" in state:
+        cursor = state["log_cursor"]
+        if (
+            not isinstance(cursor, dict)
+            or any(type(cursor.get(field)) is not int or cursor[field] < 0 for field in ("bytes", "records"))
+            or not isinstance(cursor.get("sha256"), str)
+            or not SHA256.fullmatch(cursor["sha256"])
+        ):
+            raise StorageError(f"invalid log cursor in {path / 'state.json'}")
+    if "checksum" in state or "log_cursor" in state:
+        if state.get("checksum") != json_checksum(state):
+            raise StorageError(f"invalid state checksum in {path / 'state.json'}")
     identifiers = set()
     for target in targets:
         validate_target(target, path)
@@ -306,17 +338,29 @@ def load_subject(root, subject_id, *, full=True):
 
 
 def validate_progress(path, identifiers):
-    progress = path.read_text(encoding="utf-8")
-    sections = list(re.finditer(r"(?m)^## (.+)$", progress))
+    progress = path.read_bytes().decode("utf-8")
+    sections, _ = progress_target_spans(progress, path)
+    if sections.keys() != identifiers:
+        raise StorageError(f"target references do not match progress sections in {path}")
+
+
+def progress_target_spans(progress, path):
+    sections = list(re.finditer(r"(?m)^## ([^\r\n]+)\r?$", progress))
     count = len(PROGRESS_SECTIONS)
     if tuple(section[1] for section in sections[:count]) != PROGRESS_SECTIONS:
         raise StorageError(f"invalid progress sections in {path}")
     target_start = sections[count - 1].end()
     target_end = sections[count].start() if len(sections) > count else len(progress)
-    headings = TARGET_HEADING.findall(progress, target_start, target_end)
-    for identifier in identifiers:
-        if headings.count(identifier) != 1:
-            raise StorageError(f"target {identifier} needs one unique progress section in {path}")
+    headings = list(TARGET_HEADING.finditer(progress, target_start, target_end))
+    spans = {}
+    for index, heading in enumerate(headings):
+        identifier = heading[1]
+        validate_id(identifier, "progress target id")
+        if identifier in spans:
+            raise StorageError(f"duplicate target {identifier} in {path}")
+        end = headings[index + 1].start() if index + 1 < len(headings) else target_end
+        spans[identifier] = (heading.start(), end)
+    return spans, target_end
 
 
 def validate_target(target, path):
@@ -340,6 +384,8 @@ def validate_target(target, path):
         value = target[field]
         if value is not None and (type(value) is not int or value < minimum):
             raise StorageError(f"invalid {field} for target {identifier} in {path}")
+    if target["interval_step"] is not None and target["interval_step"] > 2:
+        raise StorageError(f"invalid interval_step for target {identifier} in {path}")
     due = target["next_review_at"]
     if due is not None:
         try:
@@ -362,7 +408,7 @@ def start_subject(config, subject_id, title, goal, scope, done, rules):
         for entry in subjects:
             load_subject(root, entry["id"], full=False)
         progress = subject_progress(subject["title"], subject["purpose"], done, rules)
-        state = {"schema_version": SCHEMA_VERSION, "targets": []}
+        state = {"schema_version": SCHEMA_VERSION, "targets": [], "log_cursor": log_cursor(b"", 0)}
         with tempfile.TemporaryDirectory(prefix=f".{subject_id}-", dir=path.parent) as temp:
             staged = Path(temp) / "subject"
             write_subject(staged, progress, state, b"")

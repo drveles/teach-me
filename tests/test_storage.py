@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills" / "always-learning" / "scripts" / "state.py"
+sys.path.insert(0, str(SCRIPT.parent))
 
 
 class SharedStorageTests(unittest.TestCase):
@@ -98,6 +100,371 @@ class SharedStorageTests(unittest.TestCase):
         (subject / "events.jsonl").write_text(json.dumps(event) + "\n")
         return legacy
 
+    def define(self, identifier="channels", *extra, question="Who closes the channel?", check=True):
+        return self.run_cli(
+            "define-target", "--subject", "go", "--id", identifier,
+            "--explanation", "The sender closes the channel.", "--question", question,
+            "--criterion", "Identify which side owns closure.", "--concept", "channel ownership",
+            *extra, check=check,
+        )
+
+    def record(self, identifier, result, at=None, *extra, check=True):
+        return self.run_cli(
+            "record-evidence", "--subject", "go", "--target", "channels",
+            "--event-id", identifier, "--result", result, "--evidence", "Identified the sender.",
+            "--source", "chat:channel-review", *(["--at", at] if at else []), *extra,
+            check=check,
+        )
+
+    def target(self):
+        return self.run_cli("read-target", "--subject", "go", "--target", "channels")
+
+    def setup_target(self):
+        self.configure()
+        self.enroll()
+        self.define()
+        return self.root / "subjects" / "go"
+
+    def interrupt_evidence(self, result="independent"):
+        import storage
+        import state
+
+        args = state.build_parser().parse_args([
+            "--config", str(self.config), "record-evidence", "--subject", "go",
+            "--target", "channels", "--event-id", "retry", "--result", result,
+            "--evidence", "Identified the sender.", "--source", "chat:channel-review",
+            "--at", "2026-01-01T10:00:00Z",
+        ])
+        with patch.object(storage, "write_json", side_effect=OSError("interrupted state write")):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                args.handler(args)
+
+    def test_defining_and_explicitly_updating_a_target_preserves_progress(self):
+        subject = self.setup_target()
+        first = self.target()
+        self.assertIn("Who closes the channel?", first["definition"])
+        self.assertEqual(first["target"]["stage"], "Unknown")
+        self.assertIsNone(first["target"]["next_review_at"])
+        self.assertNotIn("The sender closes", (subject / "state.json").read_text())
+        self.record("first-attempt", "independent")
+        original = self.snapshot(self.root)
+        self.define()
+        self.assertEqual(self.snapshot(self.root), original)
+        self.assertIn("--update", self.define(question="When does the sender close it?", check=False))
+        self.assertEqual(self.snapshot(self.root), original)
+        self.define("channels", "--update", question="When does the sender close it?")
+        updated = self.target()
+        self.assertIn("When does the sender close it?", updated["definition"])
+        self.assertIn("Ask one question at a time.", (subject / "progress.md").read_text())
+        self.assertEqual(updated["target"]["stage"], "Practised")
+        self.assertEqual((subject / "log.jsonl").read_bytes(), original[Path("subjects/go/log.jsonl")])
+
+    def test_invalid_definition_and_dependencies_leave_store_unchanged(self):
+        self.setup_target()
+        self.define("closures", "--dependency", "channels")
+        original = self.snapshot(self.root)
+        for error, identifier, extra, question in (
+            ("invalid target id", "../channels", [], "Question?"),
+            ("unknown dependency", "sends", ["--dependency", "unknown"], "Question?"),
+            ("dependency cycle", "channels", ["--update", "--dependency", "closures"], "Question?"),
+            ("question", "sends", [], "  ?"),
+            ("duplicate concept", "sends", ["--concept", "channel ownership"], "Question?"),
+        ):
+            with self.subTest(error=error):
+                self.assertIn(error, self.define(identifier, *extra, question=question, check=False))
+                self.assertEqual(self.snapshot(self.root), original)
+
+    def test_interrupted_definition_state_write_leaves_store_unchanged(self):
+        import storage
+        import state
+
+        self.setup_target()
+        original = self.snapshot(self.root)
+        args = state.build_parser().parse_args([
+            "--config", str(self.config), "define-target", "--subject", "go", "--id", "closures",
+            "--explanation", "Senders close channels.", "--question", "Who closes?",
+            "--criterion", "Identify the sender.", "--concept", "ownership",
+        ])
+        with patch.object(storage, "write_json", side_effect=OSError("interrupted definition state write")):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                args.handler(args)
+        self.assertEqual(self.snapshot(self.root), original)
+        self.define("closures")
+
+    def test_crlf_progress_can_be_read_and_updated_without_rewriting_other_sections(self):
+        subject = self.setup_target()
+        self.define("closures")
+        file = subject / "progress.md"
+        original = file.read_bytes().replace(b"\n", b"\r\n")
+        file.write_bytes(original)
+        self.assertIn("Who closes the channel?", self.target()["definition"])
+        self.define("channels", "--update", question="When is it safe to close?")
+        changed = file.read_bytes()
+        self.assertEqual(changed.split(b"### Target: `channels`")[0], original.split(b"### Target: `channels`")[0])
+        self.assertEqual(changed.split(b"### Target: `closures`")[1], original.split(b"### Target: `closures`")[1])
+
+    def test_identical_event_retry_ignores_implicit_time_and_rejects_conflict(self):
+        subject = self.setup_target()
+        self.record("attempt", "independent")
+        original = self.snapshot(self.root)
+        self.record("attempt", "independent")
+        self.assertEqual(self.snapshot(self.root), original)
+        self.assertIn("conflict", self.record("attempt", "assisted", check=False))
+        self.assertEqual(self.snapshot(self.root), original)
+        self.assertEqual(len((subject / "log.jsonl").read_text().splitlines()), 1)
+
+    def test_report_and_accurate_explanation_do_not_schedule_practice(self):
+        self.setup_target()
+        self.record("reported-use", "reported", "2026-01-01T10:00:00Z")
+        target = self.target()["target"]
+        self.assertEqual(target["stage"], "Unknown")
+        self.assertIsNone(target["next_review_at"])
+        self.record("accurate-explanation", "understood", "2026-01-01T11:00:00Z")
+        target = self.target()["target"]
+        self.assertEqual(target["stage"], "Understood")
+        self.assertIsNone(target["next_review_at"])
+
+    def test_analysis_coverage_records_one_count_per_source_without_a_target(self):
+        subject = self.setup_target()
+        original = self.target()["target"]
+        args = (
+            "record-evidence", "--subject", "go", "--result", "observed",
+            "--evidence", "Analyzed the learner's prose.", "--source", "chat:message-42",
+            "--analyzed-words", "42",
+        )
+        self.run_cli(*args, "--event-id", "analysis")
+        committed = (subject / "log.jsonl").read_bytes()
+        self.run_cli(*args, "--event-id", "analysis")
+        self.assertIn("already counted", self.run_cli(*args, "--event-id", "duplicate", check=False))
+        self.assertEqual((subject / "log.jsonl").read_bytes(), committed)
+        event = json.loads(committed)
+        self.assertIsNone(event["target_id"])
+        self.assertEqual(event["analyzed_words"], 42)
+        self.assertEqual(self.target()["target"], original)
+
+    def test_review_intervals_use_actual_due_attempts_and_gate_mastery(self):
+        self.setup_target()
+        for identifier, result, at, interval, due, stage, flags in (
+            ("initial", "independent", "2026-01-01", 0, "2026-01-04", "Practised", []),
+            ("early", "applied", "2026-01-02", 0, "2026-01-04", "Applied", []),
+            ("late-three", "independent", "2026-01-06", 1, "2026-01-13", "Applied", []),
+            ("due-seven", "independent", "2026-01-13", 2, "2026-02-12", "Applied", ["--done"]),
+            ("early-thirty", "independent", "2026-02-11", 2, "2026-02-12", "Applied", ["--done"]),
+            ("due-thirty", "independent", "2026-02-12", 2, "2026-03-14", "Applied", []),
+            ("done-thirty", "independent", "2026-03-14", 2, "2026-04-13", "Mastered", ["--done"]),
+            ("reopen", "incorrect", "2026-03-15", 0, "2026-03-18", "Applied", ["--weakpoint", "Receive-only channels"]),
+        ):
+            with self.subTest(identifier=identifier):
+                self.record(identifier, result, at + "T10:00:00Z", *flags)
+                target = self.target()["target"]
+                self.assertEqual(target["interval_step"], interval)
+                self.assertEqual(target["next_review_at"], due + "T10:00:00Z")
+                self.assertEqual(target["stage"], stage)
+        self.assertEqual(self.target()["target"]["weakpoint"], "Receive-only channels")
+
+    def test_assisted_attempt_resets_interval_and_early_success_preserves_due_date(self):
+        self.setup_target()
+        self.record("assisted", "assisted", "2026-01-01T10:00:00Z")
+        target = self.target()["target"]
+        self.assertEqual(target["stage"], "Unknown")
+        self.assertEqual(target["next_review_at"], "2026-01-04T10:00:00Z")
+        self.record("early", "independent", "2026-01-03T10:00:00Z")
+        target = self.target()["target"]
+        self.assertEqual(target["stage"], "Practised")
+        self.assertEqual(target["next_review_at"], "2026-01-04T10:00:00Z")
+        self.record("due", "independent", "2026-01-04T10:00:00Z")
+        target = self.target()["target"]
+        self.assertEqual(target["next_review_at"], "2026-01-11T10:00:00Z")
+        self.assertEqual(target["interval_step"], 1)
+
+    def test_incorrect_attempt_resets_advanced_checkpoint_to_three_days(self):
+        self.setup_target()
+        self.record("initial", "independent", "2026-01-01T10:00:00Z")
+        self.record("due-three", "independent", "2026-01-04T10:00:00Z")
+        self.record("incorrect", "incorrect", "2026-01-05T10:00:00Z")
+        self.assertEqual(self.target()["target"]["next_review_at"], "2026-01-08T10:00:00Z")
+        self.record("due-after-error", "independent", "2026-01-08T10:00:00Z")
+        target = self.target()["target"]
+        self.assertEqual(target["next_review_at"], "2026-01-15T10:00:00Z")
+        self.assertEqual(target["interval_step"], 1)
+
+    def test_invalid_or_stale_observation_leaves_store_unchanged(self):
+        self.setup_target()
+        self.record("later", "independent", "2026-01-05T10:00:00Z")
+        original = self.snapshot(self.root)
+        for args, message in (
+            (("earlier", "incorrect", "2026-01-04T10:00:00Z"), "earlier"),
+            (("../invalid", "independent", None), "invalid event id"),
+            (("invalid-date", "independent", "2026-01-06"), "timezone"),
+            (("done-claim", "reported", None, "--done"), "--done"),
+            (("word-count", "reported", None, "--analyzed-words", "-1"), "analyzed-words"),
+        ):
+            with self.subTest(identifier=args[0]):
+                self.assertIn(message, self.record(*args, check=False))
+                self.assertEqual(self.snapshot(self.root), original)
+
+    def test_concurrent_evidence_saves_keep_both_attempts(self):
+        subject = self.setup_target()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda identifier: self.record(identifier, "independent"), ("one", "two")))
+        events = [json.loads(line) for line in (subject / "log.jsonl").read_text().splitlines()]
+        self.assertEqual({event["event_id"] for event in events}, {"one", "two"})
+        self.assertEqual(self.target()["target"]["last_event"], 2)
+
+    def test_retries_after_log_commit_recover_current_view_once(self):
+        subject = self.setup_target()
+        before = (subject / "state.json").read_bytes()
+        self.interrupt_evidence()
+        self.assertEqual((subject / "state.json").read_bytes(), before)
+        committed = (subject / "log.jsonl").read_bytes()
+        self.assertEqual(len(committed.splitlines()), 1)
+        self.assertEqual(self.target()["target"]["last_event"], 1)
+        self.assertEqual((subject / "state.json").read_bytes(), before)
+        self.record("retry", "independent", "2026-01-01T10:00:00Z")
+        self.assertEqual((subject / "log.jsonl").read_bytes(), committed)
+        self.assertEqual(self.target()["target"]["next_review_at"], "2026-01-04T10:00:00Z")
+        self.assertEqual(self.target()["target"]["last_event"], 1)
+
+    def test_interrupted_evidence_rejects_modified_result_before_replay(self):
+        subject = self.setup_target()
+        self.interrupt_evidence("assisted")
+        log = subject / "log.jsonl"
+        log.write_bytes(log.read_bytes().replace(b'"assisted"', b'"independent"'))
+        original = self.snapshot(self.root)
+        self.assertIn("checksum", self.run_cli(
+            "read-target", "--subject", "go", "--target", "channels", check=False,
+        ))
+        self.assertIn("checksum", self.record("next", "independent", check=False))
+        self.assertEqual(self.snapshot(self.root), original)
+
+    def test_interrupted_evidence_rejects_another_subjects_event(self):
+        subject = self.setup_target()
+        self.enroll("sql")
+        self.run_cli(
+            "define-target", "--subject", "sql", "--id", "channels",
+            "--explanation", "The sender closes the channel.", "--question", "Who closes the channel?",
+            "--criterion", "Identify which side owns closure.", "--concept", "channel ownership",
+        )
+        self.interrupt_evidence("independent")
+        other = self.root / "subjects" / "sql"
+        (other / "log.jsonl").write_bytes((subject / "log.jsonl").read_bytes())
+        original = self.snapshot(self.root)
+        self.assertIn("subject", self.run_cli(
+            "read-target", "--subject", "sql", "--target", "channels", check=False,
+        ))
+        self.assertEqual(self.snapshot(self.root), original)
+
+    def test_schema_valid_cache_edits_cannot_skip_mastery_checkpoints(self):
+        subject = self.setup_target()
+        self.record("initial", "independent", "2026-01-01T10:00:00Z")
+        state_file = subject / "state.json"
+        state = json.loads(state_file.read_text())
+        state["targets"][0]["interval_step"] = 2
+        state_file.write_text(json.dumps(state))
+        original = self.snapshot(self.root)
+        self.assertIn("checksum", self.record(
+            "due-three", "independent", "2026-01-04T10:00:00Z", "--done", check=False,
+        ))
+        self.assertEqual(self.snapshot(self.root), original)
+
+    def test_evidence_rejects_invalid_dependencies_in_old_compact_state(self):
+        subject = self.setup_target()
+        self.define("closures", "--dependency", "channels")
+        state_file = subject / "state.json"
+        baseline = state_file.read_bytes()
+        for dependency, message in (("missing", "unknown dependency"), ("closures", "dependency cycle")):
+            with self.subTest(dependency=dependency):
+                (subject / "log.jsonl").write_bytes(b"")
+                state = json.loads(baseline)
+                state.pop("log_cursor", None)
+                state.pop("checksum", None)
+                state["targets"][0]["dependencies"] = [dependency]
+                state_file.write_text(json.dumps(state))
+                corrupted = self.snapshot(self.root)
+                self.assertIn(message, self.record("attempt", "independent", check=False))
+                self.assertEqual(self.snapshot(self.root), corrupted)
+
+    def test_invalid_evidence_does_not_finish_pending_definition(self):
+        import storage
+        import state
+
+        subject = self.setup_target()
+        self.record("initial", "independent", "2026-01-01T10:00:00Z")
+        real_write = storage.write_json
+
+        def interrupt_after_marking(path, value):
+            if "progress_pending" not in value:
+                raise OSError("interrupted final definition state write")
+            return real_write(path, value)
+
+        args = state.build_parser().parse_args([
+            "--config", str(self.config), "define-target", "--subject", "go", "--id", "closures",
+            "--explanation", "Senders close channels.", "--question", "Who closes?",
+            "--criterion", "Identify the sender.", "--concept", "ownership",
+        ])
+        with patch.object(storage, "write_json", side_effect=interrupt_after_marking):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                args.handler(args)
+        original = self.snapshot(self.root)
+        for record_args, message in (
+            (("invalid-target", "independent", None, "--target", "missing"), "unknown target"),
+            (("initial", "assisted"), "conflict"),
+            (("out-of-order", "assisted", "2025-12-31T10:00:00Z"), "earlier"),
+        ):
+            with self.subTest(message=message):
+                (subject / "state.json").write_bytes(original[Path("subjects/go/state.json")])
+                self.assertIn(message, self.record(*record_args, check=False))
+                self.assertEqual(self.snapshot(self.root), original)
+        self.record("due-three", "independent", "2026-01-04T10:00:00Z")
+        self.assertNotIn("progress_pending", json.loads((subject / "state.json").read_text()))
+        self.assertEqual(self.target()["target"]["next_review_at"], "2026-01-11T10:00:00Z")
+
+    def test_committed_log_corruption_is_reported_without_repair(self):
+        subject = self.setup_target()
+        self.record("attempt", "independent")
+        log = subject / "log.jsonl"
+        log.write_bytes(log.read_bytes().replace(b"the sender", b"the closer"))
+        original = self.snapshot(self.root)
+        self.assertIn("log", self.record("next", "independent", check=False))
+        self.assertEqual(self.snapshot(self.root), original)
+
+    def test_stale_event_reference_is_reported_without_repair(self):
+        import storage
+
+        subject = self.setup_target()
+        self.record("first", "independent")
+        self.record("second", "independent")
+        state_file = subject / "state.json"
+        state = json.loads(state_file.read_text())
+        state["targets"][0]["last_event"] = 1
+        storage.write_subject_state(subject, state)
+        original = self.snapshot(self.root)
+        self.assertIn("event reference", self.record("third", "independent", check=False))
+        self.assertEqual(self.snapshot(self.root), original)
+
+    def test_paused_subject_refuses_new_definitions_and_evidence(self):
+        self.setup_target()
+        registry = self.root / "registry.md"
+        registry.write_text(registry.read_text().replace("Enabled: true", "Enabled: false"))
+        original = self.snapshot(self.root)
+        self.assertIn("paused", self.record("attempt", "independent", check=False))
+        self.assertIn("paused", self.define("closures", check=False))
+        self.assertEqual(self.snapshot(self.root), original)
+
+    def test_writing_migrated_store_preserves_legacy_bytes(self):
+        legacy = self.legacy_store()
+        old_log = legacy / "subjects" / "go" / "events.jsonl"
+        old_log.write_bytes(old_log.read_bytes().rstrip(b"\n"))
+        original = self.snapshot(legacy)
+        self.run_cli("migrate", "--from", str(legacy), "--to", str(self.root))
+        subject = self.root / "subjects" / "go"
+        self.define("sends", "--dependency", "channels")
+        self.record("new-attempt", "independent", "2026-10-05T10:00:00Z")
+        self.assertTrue((subject / "log.jsonl").read_bytes().startswith(old_log.read_bytes() + b"\n"))
+        self.assertIn("- Link: https://go.dev/doc/", (subject / "progress.md").read_text())
+        self.assertEqual(self.target()["target"]["next_review_at"], "2026-10-08T10:00:00Z")
+        self.assertEqual(self.snapshot(legacy), original)
+
     def test_location_is_read_only_until_configured_and_reused_across_directories(self):
         self.assertEqual(self.run_cli("locate"), {
             "configured": False, "suggested_root": str((ROOT / "skills" / "learning-data").resolve()),
@@ -171,8 +538,14 @@ class SharedStorageTests(unittest.TestCase):
             self.assertEqual({file.name for file in path.iterdir()}, {
                 "progress.md", "state.json", "log.jsonl",
             })
-            self.assertEqual(json.loads((path / "state.json").read_text()), {
+            state = json.loads((path / "state.json").read_text())
+            self.assertRegex(state.pop("checksum"), r"^[a-f0-9]{64}$")
+            self.assertEqual(state, {
                 "schema_version": 1, "targets": [],
+                "log_cursor": {
+                    "bytes": 0, "records": 0,
+                    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                },
             })
             self.assertEqual((path / "log.jsonl").read_text(), "")
         self.assertIn("Build a command-line tool in Go.", (subjects_folder / "go" / "progress.md").read_text())

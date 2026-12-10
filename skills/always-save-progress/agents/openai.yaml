@@ -1,0 +1,6 @@
+interface:
+  display_name: "Always Save Progress"
+  short_description: "Save observed learning attempts and reusable targets"
+  default_prompt: "Use $always-save-progress to record what I demonstrated."
+policy:
+  allow_implicit_invocation: true

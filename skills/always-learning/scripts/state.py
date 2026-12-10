@@ -928,7 +928,11 @@ def migrate_subject(source, entry, enabled):
         raise StateError(f"legacy log changed during migration: {path / 'events.jsonl'}") from error
     if current_events != events:
         raise StateError(f"legacy log changed during migration: {path / 'events.jsonl'}")
-    return subject, "\n".join(progress), {"schema_version": storage.SCHEMA_VERSION, "targets": targets}, log
+    state = {
+        "schema_version": storage.SCHEMA_VERSION, "targets": targets,
+        "log_cursor": storage.log_cursor(log, len(events)),
+    }
+    return subject, "\n".join(progress), state, log
 
 
 def command_migrate(args):
@@ -948,6 +952,7 @@ def command_migrate(args):
 
 
 def build_parser():
+    import evidence
     import storage
 
     parser = argparse.ArgumentParser(prog="state.py")
@@ -1011,6 +1016,41 @@ def build_parser():
     start.add_argument("--rule", action="append", default=[])
     start.set_defaults(handler=lambda args: emit(storage.start_subject(
         args.config, args.id, args.title, args.goal, args.scope, args.done, args.rule,
+    )))
+
+    define = commands.add_parser("define-target")
+    for flag in ("subject", "id", "explanation", "question"):
+        define.add_argument(f"--{flag}", required=True)
+    for flag in ("criterion", "concept"):
+        define.add_argument(f"--{flag}", action="append", required=True)
+    for flag in ("source", "dependency"):
+        define.add_argument(f"--{flag}", action="append", default=[])
+    define.add_argument("--cue")
+    define.add_argument("--update", action="store_true")
+    define.set_defaults(handler=lambda args: emit(evidence.define_target(
+        args.config, args.subject, args.id, args.explanation, args.question, args.criterion,
+        args.concept, args.source, args.dependency, args.cue, update=args.update,
+    )))
+
+    read_target = commands.add_parser("read-target")
+    read_target.add_argument("--subject", required=True)
+    read_target.add_argument("--target", required=True)
+    read_target.set_defaults(handler=lambda args: emit(evidence.read_target(
+        args.config, args.subject, args.target,
+    )))
+
+    record = commands.add_parser("record-evidence")
+    for flag in ("subject", "event-id", "evidence", "source"):
+        record.add_argument(f"--{flag}", required=True)
+    record.add_argument("--target")
+    record.add_argument("--result", choices=evidence.RESULTS, required=True)
+    record.add_argument("--at")
+    record.add_argument("--weakpoint")
+    record.add_argument("--done", action="store_true")
+    record.add_argument("--analyzed-words", type=int)
+    record.set_defaults(handler=lambda args: emit(evidence.record_evidence(
+        args.config, args.subject, args.target, args.event_id, args.result, args.evidence, args.source,
+        weakpoint=args.weakpoint, at=args.at, done=args.done, analyzed_words=args.analyzed_words,
     )))
 
     migrate = commands.add_parser("migrate")

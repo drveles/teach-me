@@ -1,0 +1,6 @@
+interface:
+  display_name: "Show My Learning Recap"
+  short_description: "Review recorded learning evidence and upcoming reviews"
+  default_prompt: "Use $once-show-my-recap to summarize my learning progress from the last seven days."
+policy:
+  allow_implicit_invocation: false

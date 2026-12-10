@@ -49,6 +49,12 @@ Use this skill with `always-learning` installed as a sibling. The shared helper 
 
 Optional subject-level `observed` events record the locally counted number of analyzed words once per source message. They leave target stages and review dates unchanged.
 
+### [`once-show-my-recap`](skills/once-show-my-recap/SKILL.md)
+
+Ask for a recap of one or more enrolled subjects, including paused subjects. Use `recap --subject <id>` with the same locator and repeat `--subject` to include additional subjects. The read-only recap shows period evidence counts by result, legacy ratings, and current targets with their stages, weak points, and next review dates.
+
+Use `--from` (inclusive) and `--to` (exclusive) with timezone-aware ISO-8601 timestamps. The default end is now, and the default start is seven days before the end. Analyzed word and source counts appear only when recorded word counts cover every assessed source in the period and there are no legacy ratings in the period.
+
 ## Verify
 
 ```sh

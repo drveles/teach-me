@@ -1,0 +1,268 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "skills" / "always-learning" / "scripts" / "state.py"
+sys.path.insert(0, str(SCRIPT.parent))
+
+import evidence
+import storage
+
+
+class RecapTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.workspace = Path(temporary.name).resolve()
+        self.config = self.workspace / "config" / "location.json"
+        self.store = self.workspace / "Learning Data"
+
+    def enroll(self, subject):
+        if not self.config.exists():
+            storage.publish_store(self.store, self.config, [], attach=True)
+        storage.start_subject(self.config, subject, subject.title(), "Use the subject.",
+                              "Everyday practice.", "Apply it independently.", [])
+        evidence.define_target(self.config, subject, "pattern", "Reusable pattern.",
+                               "How is it used?", ["Apply it accurately."], ["usage"], [], None, None)
+        return self.store / "subjects" / subject
+
+    def record(self, identifier, result, at, source, **details):
+        target = None if result == "observed" else "pattern"
+        return evidence.record_evidence(self.config, "english", target, identifier, result,
+                                        "Recorded evidence.", source, at=at, **details)
+
+    def snapshot(self):
+        return {path.relative_to(self.workspace): path.read_bytes()
+                for path in self.workspace.rglob("*") if path.is_file()}
+
+    def run_recap(self, *args, error=None):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--config", str(self.config), "recap", *args],
+            cwd=self.workspace, capture_output=True, text=True,
+            env={**os.environ, "ALWAYS_LEARNING_HOME": str(self.store)},
+        )
+        if error is not None:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(error, result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(result.stdout, "")
+            return None
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def recap(self, *args, **kwargs):
+        return self.run_recap("--subject", "english", *args, **kwargs)
+
+    def test_counts_actual_results_with_utc_bounds_and_reports_current_target(self):
+        self.enroll("english")
+        self.record("before", "incorrect", "2026-01-01T23:59:59Z", "chat:before")
+        self.record("wrong", "incorrect", "2026-01-02T00:00:00Z", "chat:wrong")
+        self.record("hint", "assisted", "2026-01-02T10:00:00Z", "chat:hint")
+        self.record("explanation", "understood", "2026-01-03T08:00:00Z", "chat:explanation")
+        self.record("claim", "reported", "2026-01-03T12:00:00Z", "chat:claim")
+        self.record("unclear", "unknown", "2026-01-03T13:00:00Z", "chat:unclear")
+        self.record("recall", "independent", "2026-01-04T10:00:00Z", "chat:recall")
+        self.record("at-end", "applied", "2026-01-05T00:00:00Z", "chat:end")
+        self.record("after-end", "incorrect", "2026-01-06T00:00:00Z", "chat:after",
+                    weakpoint="Article choice.")
+
+        report = self.recap("--from", "2026-01-02T08:00:00+08:00", "--to", "2026-01-05T00:00:00Z")
+        self.assertEqual(report["period"], {"from": "2026-01-02T00:00:00Z", "to": "2026-01-05T00:00:00Z"})
+        subject = report["subjects"][0]
+        self.assertEqual(subject["period_results"], {
+            "unknown": 1, "reported": 1, "observed": 0, "understood": 1, "incorrect": 1,
+            "assisted": 1, "independent": 1, "applied": 0,
+        })
+        self.assertEqual(subject["current_targets"], [{
+            "id": "pattern", "stage": "Applied", "weakpoint": "Article choice.",
+            "next_review_at": "2026-01-09T00:00:00Z",
+        }])
+
+    def test_default_period_is_seven_days_and_requires_valid_bounds(self):
+        self.enroll("english")
+        self.record("early", "reported", "2026-01-01T00:00:00Z", "chat:early")
+        self.record("recent", "reported", "2026-01-02T00:00:00Z", "chat:recent")
+        before = datetime.now().astimezone()
+        default = self.recap()["period"]
+        until = datetime.fromisoformat(default["to"].replace("Z", "+00:00"))
+        self.assertLessEqual(before, until)
+        self.assertLessEqual(until, datetime.now().astimezone())
+        since = datetime.fromisoformat(default["from"].replace("Z", "+00:00"))
+        self.assertEqual((until - since).total_seconds(), 7 * 86400)
+        report = self.recap("--to", "2026-01-09T00:00:00Z")
+        self.assertEqual(report["period"]["from"], "2026-01-02T00:00:00Z")
+        self.assertEqual(report["subjects"][0]["period_results"]["reported"], 1)
+        self.recap("--from", "2026-01-01", error="timezone")
+        self.recap("--from", "2026-02-01T00:00:00Z", "--to", "2026-01-01T00:00:00Z",
+                   error="--from must be earlier than --to")
+
+    def test_word_counts_require_complete_source_coverage_in_period(self):
+        self.enroll("english")
+        self.record("wrong", "incorrect", "2026-01-02T12:00:00Z", "chat:one")
+        self.record("hint", "assisted", "2026-01-02T12:00:01Z", "chat:one")
+        self.record("recall", "independent", "2026-01-03T12:00:00Z", "chat:two")
+        self.record("claim", "reported", "2026-01-03T12:00:01Z", "chat:claim")
+        self.record("words-one", "observed", "2026-01-02T12:00:00Z", "chat:one", analyzed_words=136)
+        self.record("words-two", "observed", "2026-01-04T00:00:00Z", "chat:two", analyzed_words=64)
+        self.record("words-only", "observed", "2026-01-04T00:00:01Z", "chat:other", analyzed_words=10)
+
+        for start, end, expected in (
+            ("2026-01-01T00:00:00Z", "2026-01-05T00:00:00Z",
+             {"status": "complete", "analyzed_words": 210, "source_count": 3}),
+            ("2026-01-01T00:00:00Z", "2026-01-04T00:00:00Z", {"status": "partial"}),
+            ("2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z", {"status": "unavailable"}),
+        ):
+            with self.subTest(start=start, end=end):
+                report = self.recap("--from", start, "--to", end)
+                self.assertEqual(report["subjects"][0]["word_coverage"], expected)
+
+    def test_paused_subject_includes_valid_pending_evidence_without_writes(self):
+        path = self.enroll("english") / "log.jsonl"
+        with patch.object(storage, "write_json", side_effect=OSError("interrupted state write")):
+            with self.assertRaisesRegex(OSError, "interrupted state write"):
+                self.record("pending", "incorrect", "2026-01-02T00:00:00Z", "chat:one",
+                            weakpoint="Article choice.")
+        subjects = storage.load_registry(self.store)
+        subjects[0]["enabled"] = False
+        storage.write_registry(self.store, subjects)
+        before = self.snapshot()
+
+        report = self.recap("--to", "2026-01-05T00:00:00Z")["subjects"][0]
+        self.assertFalse(report["enabled"])
+        self.assertEqual(report["period_results"]["incorrect"], 1)
+        self.assertEqual(report["current_targets"][0]["weakpoint"], "Article choice.")
+        self.assertEqual(report["current_targets"][0]["next_review_at"], "2026-01-05T00:00:00Z")
+        self.assertEqual(self.snapshot(), before)
+
+        path.write_bytes(path.read_bytes().removesuffix(b"\n"))
+        before = self.snapshot()
+        self.recap(error="unterminated pending evidence")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_recap_reads_only_selected_subject_state_and_log(self):
+        english = self.enroll("english")
+        french = self.enroll("french")
+        unrelated = self.enroll("music")
+        (unrelated / "state.json").unlink()
+        (unrelated / "log.jsonl").write_bytes(b"corrupt")
+        for subject in (english, french):
+            (subject / "progress.md").write_bytes(b"\xff")
+        before = self.snapshot()
+
+        report = self.run_recap("--subject", "french", "--subject", "english", "--subject", "french")
+        self.assertEqual([subject["id"] for subject in report["subjects"]], ["french", "english"])
+        self.assertEqual(self.snapshot(), before)
+        self.recap("--subject", "missing", error="unknown subject: missing")
+        self.run_recap(error="--subject")
+
+    def test_requires_persistent_locator_even_with_legacy_environment(self):
+        self.enroll("english")
+        self.config.unlink()
+        before = self.snapshot()
+        self.recap(error="learning storage is unconfigured")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_rejects_truncated_tampered_and_invalid_records_without_writes(self):
+        subject = self.enroll("english")
+        self.record("wrong", "incorrect", "2026-01-02T00:00:00Z", "chat:wrong")
+        path = subject / "log.jsonl"
+        original_log = path.read_bytes()
+        original_state = (subject / "state.json").read_bytes()
+        record = json.loads(original_log)
+        tampered = {**record, "result": "independent"}
+        malformed = {**record, "analyzed_words": 10}
+        malformed["checksum"] = storage.json_checksum(malformed)
+        cases = (
+            (original_log[:-5], False, "committed log does not match"),
+            (original_log.replace(b"incorrect", b"described"), False, "committed log does not match"),
+            (original_log + b'{"event_id":', False, "invalid log record"),
+            (json.dumps(tampered).encode() + b"\n", True, "invalid event checksum"),
+            (json.dumps(malformed).encode() + b"\n", True, "requires a subject-level observed event"),
+        )
+        for raw, update_cursor, error in cases:
+            with self.subTest(error=error):
+                path.write_bytes(raw)
+                (subject / "state.json").write_bytes(original_state)
+                if update_cursor:
+                    state = json.loads(original_state)
+                    state["log_cursor"] = storage.log_cursor(raw, 1)
+                    storage.write_subject_state(subject, state)
+                before = self.snapshot()
+                self.recap("--from", "2026-01-03T00:00:00Z", error=error)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_reads_migrated_ratings_as_legacy_and_never_normalizes(self):
+        fixtures = json.loads((ROOT / "tests/fixtures/migrated_stores.json").read_text())
+        for revision, files in fixtures.items():
+            with self.subTest(revision=revision):
+                for name, contents in files.items():
+                    path = self.store / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(contents.encode())
+                if not self.config.exists():
+                    storage.publish_store(self.store, self.config, [], attach=True)
+                before = self.snapshot()
+                report = self.run_recap("--subject", "go", "--to", "2026-10-04T00:00:00Z")["subjects"][0]
+                self.assertEqual(report["period_results"]["independent"], 0)
+                self.assertEqual(report["period_legacy_ratings"], {"good": 1})
+                self.assertEqual(report["current_targets"][0]["stage"], "Understood")
+                self.assertEqual(report["current_targets"][0]["stage_basis"], "legacy_rating")
+                self.assertEqual(self.snapshot(), before)
+
+                path = self.store / "subjects/go/log.jsonl"
+                original = path.read_bytes()
+                state_path = path.parent / "state.json"
+                original_state = state_path.read_bytes()
+                state = json.loads(original_state)
+                if "checksum" not in state:
+                    state_path.write_bytes(original_state.replace(b'"Understood"', b'"Mastered"'))
+                    before = self.snapshot()
+                    self.run_recap("--subject", "go", "--to", "2026-10-04T00:00:00Z",
+                                   error="legacy stage does not match the latest rating for goroutines")
+                    self.assertEqual(self.snapshot(), before)
+                    state_path.write_bytes(original_state)
+                for raw, error in (
+                    (original.replace(b'"rating": "good"', b'"rating": "maybe"'), "invalid rating"),
+                    (original.replace(b'"next_stage": 0', b'"next_stage": 2'), "invalid transition"),
+                ):
+                    path.write_bytes(raw)
+                    if "log_cursor" in state:
+                        state["log_cursor"] = storage.log_cursor(raw, 1)
+                        storage.write_subject_state(path.parent, state)
+                    before = self.snapshot()
+                    self.run_recap("--subject", "go", "--to", "2026-10-04T00:00:00Z", error=error)
+                    self.assertEqual(self.snapshot(), before)
+
+    def test_keeps_mixed_legacy_ratings_and_observed_practice_distinct(self):
+        fixtures = json.loads((ROOT / "tests/fixtures/migrated_stores.json").read_text())
+        for name, contents in fixtures["9da2588"].items():
+            path = self.store / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(contents.encode())
+        storage.publish_store(self.store, self.config, [], attach=True)
+        at = "2026-10-02T10:00:00Z"
+        evidence.record_evidence(self.config, "go", "goroutines", "practice", "independent",
+                                 "Explained cancellation.", "chat:go", at=at)
+        evidence.record_evidence(self.config, "go", None, "words", "observed",
+                                 "Analyzed explanation.", "chat:go", at=at, analyzed_words=35)
+        before = self.snapshot()
+
+        report = self.run_recap("--subject", "go", "--to", "2026-10-04T00:00:00Z")["subjects"][0]
+        self.assertEqual(report["period_results"]["independent"], 1)
+        self.assertEqual(report["period_legacy_ratings"], {"good": 1})
+        self.assertEqual(report["word_coverage"], {"status": "partial"})
+        self.assertEqual(report["current_targets"][0]["stage"], "Practised")
+        self.assertNotIn("stage_basis", report["current_targets"][0])
+        self.assertEqual(self.snapshot(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

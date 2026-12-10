@@ -17,13 +17,13 @@ The goal is recall and application, not familiarity.
 
 ## Install and update
 
-Install the complete collection globally for Codex:
+Install the collection:
 
 ```sh
-npx skills@latest add drveles/teach-me --skill '*' -g -a codex -y
+npx skills add drveles/teach-me
 ```
 
-Run the same command after new releases to update the collection and install new sibling skills. The `@always-learning` form selects only one skill. See the [CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
+Select all five skills for the complete learning loop. Choose your agents and installation scope in the CLI. Run the same command to update the collection. See the [CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
 
 Use [`once-start-learning`](skills/once-start-learning/SKILL.md) to choose a folder for a new store. When upgrading an existing legacy store, follow the migration instructions below before creating a new one. Installation replaces skill files; it does not migrate learning data.
 

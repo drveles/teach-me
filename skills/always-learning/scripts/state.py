@@ -961,6 +961,7 @@ def command_migrate(args):
 
 def build_parser():
     import evidence
+    import recap
     import selection as routing
     import storage
 
@@ -1034,6 +1035,15 @@ def build_parser():
     read_subject = commands.add_parser("read-subject", help="read a subject's goal, outcome and rules")
     read_subject.add_argument("--subject", required=True)
     read_subject.set_defaults(handler=lambda args: emit(routing.read_subject(args.config, args.subject)))
+
+    recap_command = commands.add_parser("recap", help="summarize recorded learning evidence without writing")
+    recap_command.add_argument("--subject", action="append", required=True, metavar="ID",
+                               help="subject ID, repeat for more than one subject")
+    recap_command.add_argument("--from", dest="start", help="inclusive ISO-8601 timestamp with timezone")
+    recap_command.add_argument("--to", dest="end", help="exclusive ISO-8601 timestamp with timezone")
+    recap_command.set_defaults(handler=lambda args: emit(recap.recap(
+        args.config, args.subject, start=args.start, end=args.end,
+    )))
 
     for command, active in (("pause", False), ("resume", True)):
         control = commands.add_parser(command, help=f"{command} selected learning subjects")

@@ -31,8 +31,17 @@ class StorageError(Exception):
     pass
 
 
+def resolve_path(path):
+    for part in (path, *path.parents):
+        if part.exists():
+            break
+        if part.is_symlink():
+            raise StorageError(f"broken or circular symlink: {part}")
+    return path.resolve()
+
+
 def locator_path(config=None):
-    return Path(config or "~/.config/always-learning/location.json").expanduser().resolve()
+    return resolve_path(Path(config or "~/.config/always-learning/location.json").expanduser().absolute())
 
 
 def suggested_root():
@@ -168,8 +177,7 @@ def write_registry(root, subjects):
     write_text(root / "registry.md", f"{REGISTRY_HEADER}\n{body}\n" if body else REGISTRY_HEADER)
 
 
-def resolve_root(config=None, *, check_subjects=True):
-    path = locator_path(config)
+def saved_root(path):
     if not path.exists():
         return None
     value = read_json(path)
@@ -177,9 +185,24 @@ def resolve_root(config=None, *, check_subjects=True):
     root = value.get("root")
     if not isinstance(root, str) or not Path(root).is_absolute():
         raise StorageError(f"expected an absolute root in locator {path}")
-    root = Path(root)
+    return Path(root)
+
+
+def store_path(selected, config):
+    root = resolve_path(selected)
+    if root == config or root in config.parents or config in root.parents:
+        raise StorageError("the locator must be outside the learning store")
+    return root
+
+
+def resolve_root(config=None, *, check_subjects=True):
+    path = locator_path(config)
+    root = saved_root(path)
+    if root is None:
+        return None
     if not root.is_dir():
         raise StorageError(f"configured learning store is missing or invalid: {root}")
+    root = store_path(root, path)
     if check_subjects:
         validate_store(root)
     return root
@@ -199,22 +222,23 @@ def locate(config=None):
     return {"configured": True, "root": str(root)}
 
 
-def publish_store(root, config, subjects, *, attach=False):
+def publish_store(root, config, subjects, *, attach=False, switch=False):
     config = locator_path(config)
-    root = Path(root).expanduser().resolve()
-    if root == config or root in config.parents or config in root.parents:
-        raise StorageError("the locator must be outside the learning store")
+    selected = Path(root).expanduser().absolute()
+    root = store_path(selected, config)
     config.parent.mkdir(parents=True, exist_ok=True)
     with directory_lock(config.parent):
-        existing = resolve_root(config)
-        if existing is not None:
-            if attach and existing == root:
-                validate_store(root, full=True)
-                return {"configured": True, "root": str(root)}
+        existing = saved_root(config)
+        same_store = existing == selected or (
+            existing is not None and existing.is_dir() and existing.resolve() == root
+        )
+        if existing is not None and not (attach and (same_store or switch)):
             raise StorageError(f"learning storage is already configured at {existing}")
         created = False
-        if attach and (root / "registry.md").is_file():
+        if attach and (same_store or (root / "registry.md").is_file()):
             validate_store(root, full=True)
+            if same_store and not switch:
+                return {"configured": True, "root": str(root)}
         else:
             if root.exists() and (not attach or not root.is_dir() or any(root.iterdir())):
                 raise StorageError(f"destination exists and is not an empty directory: {root}")
@@ -229,7 +253,7 @@ def publish_store(root, config, subjects, *, attach=False):
                 staged.rename(root)
                 created = True
         try:
-            write_json(config, {"schema_version": SCHEMA_VERSION, "root": str(root)})
+            write_json(config, {"schema_version": SCHEMA_VERSION, "root": str(selected)})
         except OSError:
             if created:
                 shutil.rmtree(root)

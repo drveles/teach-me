@@ -41,7 +41,9 @@ Use `routes` for subject metadata, `select --subject <id>` for up to three eligi
 
 Use this skill with `always-learning` installed to set up a subject with a purpose, scope, and observable definition of done. On first setup, choose a dedicated data directory, such as a folder inside an Obsidian vault.
 
-The shared helper at [state.py](skills/always-learning/scripts/state.py) supports `locate`, `configure --path <directory>`, and `start-subject --id <id> --title <title> --goal <goal> --scope <scope> --done <outcome>`. The locator defaults to `~/.config/always-learning/location.json`. Use `--config <file>` before the command to select another locator. The store has a Markdown registry and per-subject progress, state, and evidence files.
+All five skills use one folder. Setup and import save its absolute path in `~/.config/always-learning/location.json`. The folder or any parent can be a symlink. Each command follows the link again and stops if it breaks. If you keep other skills' data in the same directory, choose a dedicated subfolder for Teach Me.
+
+The [shared helper](skills/always-learning/scripts/state.py) supports `locate`, `configure --path <directory>`, and `start-subject --id <id> --title <title> --goal <goal> --scope <scope> --done <outcome>`. To change the shared folder, explicitly select another one during setup or import. The helper uses `configure --path <directory> --switch` and leaves the previous data in place. Use `--config <file>` before each command only for a separate locator.
 
 Use `migrate --from <legacy-root> --to <new-directory>` to copy a legacy store to a new location and save that location in an unused locator. Migration preserves the source store, review history, and due dates. Coaching, setup, and evidence use the same locator.
 

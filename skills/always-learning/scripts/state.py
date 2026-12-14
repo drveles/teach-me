@@ -947,7 +947,7 @@ def command_migrate(args):
     import storage
 
     source = Path(args.source).expanduser().resolve()
-    destination = Path(args.destination).expanduser().resolve()
+    destination = storage.resolve_path(Path(args.destination).expanduser().absolute())
     locator = storage.locator_path(args.config)
     if source == destination or source in destination.parents or source in locator.parents:
         raise StateError("migration destination and locator must be outside the legacy store")
@@ -956,7 +956,7 @@ def command_migrate(args):
         migrate_subject(source, subject, registry["enabled"] and subject["enabled"])
         for subject in registry["subjects"]
     ]
-    emit(storage.publish_store(destination, locator, subjects))
+    emit(storage.publish_store(args.destination, locator, subjects))
 
 
 def build_parser():
@@ -1064,7 +1064,11 @@ def build_parser():
 
     configure = commands.add_parser("configure")
     configure.add_argument("--path", required=True)
-    configure.set_defaults(handler=lambda args: emit(storage.publish_store(args.path, args.config, [], attach=True)))
+    configure.add_argument("--switch", action="store_true",
+                           help="select a different store for all skills without moving data")
+    configure.set_defaults(handler=lambda args: emit(storage.publish_store(
+        args.path, args.config, [], attach=True, switch=args.switch,
+    )))
 
     start = commands.add_parser("start-subject")
     for flag in ("id", "title", "goal", "scope", "done"):
@@ -1131,16 +1135,16 @@ def main():
 
     parser = build_parser()
     args = parser.parse_args()
-    if args.command in LEGACY_COMMANDS:
-        if args.config is not None:
-            parser.error(f"{args.command} is a legacy command and does not accept --config; use routes for shared storage")
-        if args.home is None and locator_path().exists():
-            parser.error(f"{args.command} requires --home when shared storage is configured; use routes for shared storage")
-    elif args.home is not None:
-        parser.error(f"{args.command} uses shared storage; use --config instead of --home")
-    if args.command == "set-enabled":
-        args.enabled = not args.disabled
     try:
+        if args.command in LEGACY_COMMANDS:
+            if args.config is not None:
+                parser.error(f"{args.command} is a legacy command and does not accept --config; use routes for shared storage")
+            if args.home is None and locator_path().exists():
+                parser.error(f"{args.command} requires --home when shared storage is configured; use routes for shared storage")
+        elif args.home is not None:
+            parser.error(f"{args.command} uses shared storage; use --config instead of --home")
+        if args.command == "set-enabled":
+            args.enabled = not args.disabled
         args.handler(args)
     except (OSError, UnicodeError, StateError, StorageError) as error:
         print(error, file=sys.stderr)

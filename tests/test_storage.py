@@ -543,6 +543,88 @@ class SharedStorageTests(unittest.TestCase):
         self.assertIn("configured learning store", self.enroll(check=False))
         self.assertFalse(self.root.exists())
 
+    def test_import_practice_and_recap_follow_the_selected_symlink_across_commands(self):
+        self.root.mkdir(parents=True)
+        link = self.workspace / "shared skills"
+        link.symlink_to(self.root.parent.name, target_is_directory=True)
+        selected = link / self.root.name
+        self.run_cli("configure", "--path", str(selected.relative_to(self.workspace)))
+        self.enroll()
+        self.define()
+        self.record("import", "reported", "2026-03-01T10:00:00Z")
+        original = self.snapshot(self.root)
+        moved = self.workspace / "moved"
+        shutil.copytree(self.root.parent, moved)
+        link.unlink()
+        link.symlink_to(moved, target_is_directory=True)
+        self.assertEqual(self.run_cli("routes", "--check", cwd=moved)["root"], str(moved / self.root.name))
+        self.assertEqual(self.run_cli("select", "--subject", "go")["candidates"][0]["target_id"], "channels")
+        self.record("practice", "independent", "2026-03-02T10:00:00Z")
+        recap = self.run_cli("recap", "--subject", "go", "--from", "2026-03-01T00:00:00Z",
+                             "--to", "2026-03-03T00:00:00Z")
+        counts = recap["subjects"][0]["period_results"]
+        self.assertEqual((counts["reported"], counts["independent"]), (1, 1))
+        self.assertEqual(self.snapshot(self.root), original)
+
+    def test_broken_store_link_neither_falls_back_nor_creates_its_target(self):
+        self.root.mkdir(parents=True)
+        link = self.workspace / "study"
+        link.symlink_to(self.root, target_is_directory=True)
+        self.run_cli("configure", "--path", str(link))
+        self.enroll()
+        original = self.snapshot(self.root)
+        link.unlink()
+        missing = self.workspace / "missing"
+        link.symlink_to(missing, target_is_directory=True)
+        self.assertIn(str(link), self.run_cli("routes", "--check", check=False))
+        self.enroll("sql", check=False)
+        self.assertEqual(self.snapshot(self.root), original)
+        self.config = self.workspace / "unused.json"
+        self.run_cli("configure", "--path", str(link / "study"), check=False)
+        self.assertFalse(self.config.exists())
+        self.assertFalse(missing.exists())
+
+    def test_broken_default_locator_link_blocks_shared_and_legacy_commands(self):
+        locator = self.workspace / ".config/always-learning/location.json"
+        locator.parent.mkdir(parents=True)
+        missing = self.workspace / "missing.json"
+        locator.symlink_to(missing)
+        for args in (["status"], ["configure", "--path", str(self.root)]):
+            with self.subTest(command=args[0]):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), *args], env=dict(os.environ, HOME=str(self.workspace)),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(str(locator), result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+        self.assertTrue(locator.is_symlink())
+        self.assertFalse(missing.exists())
+        self.assertFalse(self.root.exists())
+
+    def test_only_explicit_switch_changes_the_shared_location(self):
+        self.setup_target()
+        original = self.snapshot(self.root)
+        other = self.workspace / "other store"
+        self.assertIn("already configured", self.run_cli("configure", "--path", str(other), check=False))
+        self.assertFalse(other.exists())
+        self.run_cli("configure", "--path", str(other), "--switch")
+        self.enroll("sql")
+        self.assertEqual([item["id"] for item in self.run_cli("routes")["subjects"]], ["sql"])
+        self.assertEqual(self.snapshot(self.root), original)
+        self.run_cli("configure", "--path", str(self.root), "--switch")
+        self.assertEqual(self.target()["target"]["id"], "channels")
+
+    def test_failed_switch_preserves_the_saved_location(self):
+        self.setup_target()
+        locator = self.config.read_bytes()
+        other = self.workspace / "unrelated"
+        other.mkdir()
+        (other / "notes.md").write_text("Notes")
+        self.assertIn("destination exists", self.run_cli("configure", "--path", str(other), "--switch", check=False))
+        self.assertEqual(self.config.read_bytes(), locator)
+        self.assertEqual(self.target()["target"]["id"], "channels")
+
     def test_missing_enrolled_log_stops_location_and_enrollment(self):
         self.configure()
         self.enroll()

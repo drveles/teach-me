@@ -65,9 +65,35 @@ class SelectionTests(unittest.TestCase):
 
     def test_missing_locator_does_not_create_storage(self):
         self.assertFalse(self.run_cli("routes")["configured"])
+        self.assertEqual(self.run_cli("routes", "--check"), {"configured": False, "subjects": []})
         self.run_cli("select", "--subject", "english", error="unconfigured")
         self.assertFalse(self.config.exists())
         self.assertFalse(self.root.exists())
+
+    def test_checked_routes_distinguish_an_empty_store_from_missing_storage(self):
+        storage.publish_store(self.root, self.config, [])
+        self.assertEqual(self.run_cli("routes", "--check"), {
+            "configured": True, "root": str(self.root), "subjects": [],
+        })
+        (self.root / "registry.md").unlink()
+        self.run_cli("routes", "--check", error="missing registry.md")
+        self.assertFalse((self.root / "registry.md").exists())
+
+    def test_checked_routes_report_missing_files_and_keep_paused_subjects(self):
+        self.enroll()
+        self.run_cli("pause", "--subject", "architecture")
+        self.assertEqual(self.run_cli("routes", "--check"), self.run_cli("routes"))
+        for name in storage.SUBJECT_FILES:
+            with self.subTest(name=name):
+                path = self.root / "subjects/english" / name
+                contents = path.read_bytes()
+                path.unlink()
+                english, architecture = self.run_cli("routes", "--check")["subjects"]
+                self.assertIn(str(path), english["storage_error"])
+                self.assertNotIn("storage_error", architecture)
+                self.assertFalse(architecture["enabled"])
+                self.assertFalse(path.exists())
+                path.write_bytes(contents)
 
     def test_routes_reads_only_locator_and_registry(self):
         self.enroll()

@@ -31,7 +31,7 @@ Use [`once-start-learning`](skills/once-start-learning/SKILL.md) to choose a fol
 
 ### [`always-learning`](skills/always-learning/SKILL.md)
 
-Uses relevant everyday work and dedicated practice to develop enrolled skills across chats. Each turn reads the shared registry to find relevant subjects. It checks compact state for those subjects and reads exact definitions for selected targets.
+Uses relevant everyday work and dedicated practice to develop enrolled skills across chats. Each turn, `routes --check` reads the shared registry and checks that each subject's files exist. The skill skips incomplete subjects and reports missing data. If the study folder is missing or has no enrolled subjects, it suggests starting fresh or importing prior learning.
 
 For English, it offers brief corrections during everyday tasks and optional dedicated practice. It revisits patterns through retrieval and new situations, records only demonstrated attempts, and respects pause, skip, and just-answer requests. See [English coaching](skills/always-learning/references/english.md).
 

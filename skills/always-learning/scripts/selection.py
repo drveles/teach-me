@@ -9,11 +9,18 @@ from storage import StorageError
 MAX_CANDIDATES = 3
 
 
-def routes(config):
+def routes(config, *, check=False):
     root = storage.resolve_root(config, check_subjects=False)
     if root is None:
         return {"configured": False, "subjects": []}
-    return {"configured": True, "root": str(root), "subjects": storage.load_registry(root)}
+    subjects = storage.load_registry(root)
+    if check:
+        for subject in subjects:
+            try:
+                storage.checked_subject_directory(root, subject["id"])
+            except StorageError as error:
+                subject["storage_error"] = str(error)
+    return {"configured": True, "root": str(root), "subjects": subjects}
 
 
 def selected_subjects(registry, identifiers):

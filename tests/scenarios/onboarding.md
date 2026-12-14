@@ -1,3 +1,7 @@
+# Before Setup
+
+Ask an unrelated question with no saved location, a missing study folder, or an empty registry. Answer it first, then briefly name both `once-start-learning` for starting fresh and `once-import-my-current-state` for prior learning. Leave storage untouched. Repeat with all subjects paused and expect no setup tip.
+
 # Start a Subject
 
 ## User

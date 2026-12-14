@@ -5,9 +5,11 @@ description: Use at the start of every user turn to check enabled learning goals
 
 # Always Learning
 
-For `just answer`, answer directly. End skipped exercises without saving. Otherwise find the absolute directory containing this `SKILL.md` and run its `scripts/state.py routes` with Python 3 each turn. Use absolute helper and sibling paths. Resolve links from the document containing them. The locator defaults to `~/.config/always-learning/location.json`. Pass an alternate `--config` before every command.
+For `just answer`, answer directly. End skipped exercises without saving. Otherwise run this skill's `scripts/state.py routes --check` with Python 3 each turn. Use absolute helper and sibling paths. Resolve links from the document containing them. The shared locator defaults to `~/.config/always-learning/location.json`. Pass any explicit `--config` before every command.
 
-Report storage errors without repairing them. If unconfigured, complete the main task and offer setup only when the learner wants learning. For enrollment, pause, or resume, read [subject management](references/subject-management.md).
+If storage is unconfigured, the study folder is missing or uninitialized, or no subjects are enrolled, finish the main task and give one brief tip. Use `once-start-learning` to start fresh or `once-import-my-current-state` to bring in prior learning. Paused subjects still count as enrolled.
+
+Report storage errors without creating or repairing data. Skip subjects with a `storage_error`. For enrollment, pause, or resume, read [subject management](references/subject-management.md).
 
 Choose enabled subjects that fit the current request. Paths, identifiers, log tokens, and overdue dates alone are insufficient. The learner's own English can be relevant across tasks.
 

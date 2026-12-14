@@ -1017,7 +1017,8 @@ def build_parser():
     locate.set_defaults(handler=lambda args: emit(storage.locate(args.config)))
 
     routes = commands.add_parser("routes", help="list subject routing metadata")
-    routes.set_defaults(handler=lambda args: emit(routing.routes(args.config)))
+    routes.add_argument("--check", action="store_true", help="check for missing subject files without reading them")
+    routes.set_defaults(handler=lambda args: emit(routing.routes(args.config, check=args.check)))
 
     select = commands.add_parser("select", help="list up to three eligible targets in selected subjects")
     select.add_argument("--subject", action="append", required=True, metavar="ID",

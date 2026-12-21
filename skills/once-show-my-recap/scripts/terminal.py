@@ -7,6 +7,11 @@ from math import ceil, gcd
 
 OUTCOMES = ("Incorrect", "Assisted", "Understood", "Independent", "Applied")
 TILES = ("■", "▩", "▦", "▣", "□")
+ASCII_CHART = str.maketrans({
+    **dict(zip(TILES, "#%x+o")),
+    "│": "|", "─": "-", "┌": "+", "┐": "+", "└": "+", "┘": "+", "┬": "+",
+    "·": ".", "—": "-", "–": "-", "’": "'",
+})
 
 
 def display_width(text):
@@ -125,7 +130,9 @@ def mix(counts, width):
     heading = "Activity mix (approx.)" if approximate else "Activity mix"
     if len(square[0]) + 3 + len(key[0]) <= width:
         return [heading, *columns(square, key)]
-    return [heading, *square, *key]
+    if len(key[0]) > width:
+        key = [line for row in key for line in wrap(row, width)]
+    return [*wrap(heading, width), *square, *key]
 
 
 def path_lines(path, width):
@@ -154,9 +161,9 @@ def subject_title(subject):
     return subject["title"] + ("" if subject["enabled"] else " (paused)")
 
 
-def render(view, width, details=False):
-    if width < 24:
-        raise ValueError("Terminal recap requires at least 24 columns")
+def render(view, width, details=False, *, ascii_chart=False):
+    if width < 12:
+        raise ValueError("Terminal recap requires at least 12 columns")
     lines = wrap(view["period"], width)
     for subject in view["subjects"]:
         lines.extend(["", *wrap(subject_title(subject), width)])
@@ -186,7 +193,10 @@ def render(view, width, details=False):
                 if sum(counts):
                     outcomes = [f"{n} {label.lower()}" for label, n in zip(OUTCOMES, counts) if n]
                     lines.extend(wrap(" · ".join([day, str(sum(counts)), *outcomes]), width))
-    return "\n".join(lines)
+    chart = "\n".join(lines)
+    if ascii_chart:
+        return chart.replace(" · ", " | ").translate(ASCII_CHART)
+    return chart
 
 
 def markdown(text):

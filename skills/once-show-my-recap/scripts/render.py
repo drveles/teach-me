@@ -135,7 +135,9 @@ def build_view(report, *, focus=None, today=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Format a read-only visual recap for the active reply.")
-    parser.add_argument("format", choices=("ui", "ui-image", "cli-image", "cli", "text"))
+    parser.add_argument("format", nargs="?", default="ascii",
+                        choices=("ascii", "ui", "ui-image", "cli-image", "cli", "text"),
+                        help="default: ASCII charts. Use text only for an explicitly requested table.")
     parser.add_argument("--theme", choices=("auto", "dark", "light"), default="auto")
     parser.add_argument("--focus", nargs=2, action="append", metavar=("SUBJECT", "TARGET"))
     parser.add_argument("--width", type=int, default=72)
@@ -150,10 +152,10 @@ def main():
         elif args.format in ("ui-image", "cli-image"):
             import graphic
             result = graphic.render(view, args.theme, round_mix=args.format == "ui-image")
-        elif args.format == "cli":
-            result = terminal.render(view, args.width, details=args.details)
-        else:
+        elif args.format == "text":
             result = terminal.render_text(view, details=args.details)
+        else:
+            result = terminal.render(view, args.width, details=args.details, ascii_chart=args.format == "ascii")
         if args.output:
             with args.output.open("x", encoding="utf-8") as stream:
                 stream.write(result)

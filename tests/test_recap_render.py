@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -41,32 +42,40 @@ def report():
 
 
 class RecapRenderTests(unittest.TestCase):
-    def test_no_format_defaults_to_ascii_charts_and_table_requires_opt_in(self):
+    def test_default_and_cli_draw_native_charts_without_capability_hints(self):
         def display(*args):
             return subprocess.run([sys.executable, str(RENDER), *args], input=json.dumps(report()),
                                   capture_output=True, text=True, check=True).stdout
 
         fallback = display()
-        self.assertEqual(fallback, display("ascii"))
-        self.assertTrue(fallback.isascii())
-        self.assertIn("40 |", fallback)
-        self.assertIn("#", fallback.split("0 +")[0])
+        self.assertEqual(fallback, display("cli"))
+        self.assertIn("40 │", fallback)
+        self.assertIn("█", fallback.split("0 └")[0])
         self.assertIn("21 Nov", fallback)
         self.assertIn("21 Dec", fallback)
         self.assertIn("Target path", fallback)
-        self.assertIn("o Done", fallback)
-        self.assertIn("o Applied", fallback)
-        self.assertRegex(fallback, r"# Incorrect +143")
+        self.assertRegex(fallback, r"⢁.*─+.*▒.*─+.*□")
+        self.assertIn("⢁ Applied", fallback)
+        self.assertRegex(fallback, r"█ Incorrect +143")
         self.assertNotIn("| Date", fallback)
         self.assertIn("| Date", display("text"))
-        self.assertIn("■ Incorrect", display("cli"))
+        self.assertTrue(display("ascii").isascii())
+
+    def test_ascii_only_after_unicode_output_fails(self):
+        data = json.dumps(report())
+        output = subprocess.run([sys.executable, str(RENDER)], env={**os.environ, "PYTHONIOENCODING": "ascii"},
+                                input=data, capture_output=True, text=True, check=True).stdout
+        self.assertTrue(output.isascii())
+        self.assertIn("40 |", output)
+        self.assertIn("# Incorrect", output)
+        self.assertIn("Target path", output)
 
     def test_narrow_ascii_keeps_grid_and_exact_details(self):
         output = subprocess.run([sys.executable, str(RENDER), "ascii", "--width", "20", "--details"],
                                 input=json.dumps(report()), capture_output=True, text=True, check=True).stdout
         self.assertTrue(output.isascii())
         self.assertTrue(all(len(line) <= 20 for line in output.splitlines()))
-        self.assertIn("+-----------------+", output)
+        self.assertIn("+--+--+--+", output)
         self.assertIn("2026-12-14", output)
         self.assertIn("More details", output)
 

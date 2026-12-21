@@ -40,8 +40,63 @@ class TileGridTests(unittest.TestCase):
         self.assertEqual(sorted(value for row in grid for value in row), [0, 1, 2, 3])
         self.assertEqual(terminal.tile_grid([0] * 5, 10), ([], False))
 
+    def test_rare_outcomes_stay_visible_in_a_constrained_grid(self):
+        grid, approximate = terminal.tile_grid([148, 1, 0, 1, 1], 6)
+        self.assertTrue(approximate)
+        self.assertEqual(Counter(value for row in grid for value in row), {0: 33, 1: 1, 3: 1, 4: 1})
+
 
 class TerminalRecapTests(unittest.TestCase):
+    def test_activity_columns_are_continuous_for_every_outcome_and_mixed_days(self):
+        counts = [[5 if i == outcome else 0 for i in range(5)] for outcome in range(5)]
+        counts.append([1, 1, 1, 1, 1])
+        days = [(f"2026-01-{i:02}", row) for i, row in enumerate(counts, 1)]
+        rows = list(terminal.history(days, 8, "day", 27))
+        for line, fill in zip(rows[-7:-2], reversed("█▓░▒⢁")):
+            self.assertEqual(line.split("│")[1], "███ ▓▓▓ ░░░ ▒▒▒ ⢁⢁⢁ " + fill * 3)
+
+    def test_history_distinguishes_small_differences_on_the_same_scale(self):
+        days = [(f"2026-01-{i:02}", [count, 0, 0, 0, 0])
+                for i, count in enumerate((0, 1, 2, 8, 9, 64), 1)]
+        rows = list(terminal.history(days, 64, "day", 28))
+        self.assertEqual(rows[-3].split("│")[1], "    ▁▁▁ ▂▂▂ ███ ███ ███")
+        self.assertEqual(rows[-4].split("│")[1], "                ▁▁▁ ███")
+
+    def test_approved_week_has_all_dates_bordered_tiles_and_horizontal_target_path(self):
+        view = recap_view()
+        subject = view["subjects"][0]
+        rows = [[1, 1, 0, 1, 1], [3, 0, 1, 2, 1], [1, 1, 0, 0, 1], [2, 2, 1, 2, 1],
+                [2, 1, 1, 1, 1], [1, 1, 0, 1, 2], [2, 1, 1, 2, 1]]
+        subject["buckets"] = [(f"2026-12-{day}", row) for day, row in enumerate(rows, 14)]
+        subject["counts"] = [sum(counts) for counts in zip(*rows)]
+        view.update(scale=8, period="2026-12-14 – 2026-12-20 · UTC")
+        for width in (61, 72, 100):
+            with self.subTest(width=width):
+                chart = terminal.render(view, width)
+                self.assertTrue(all(terminal.display_width(line) <= width for line in chart.splitlines()))
+                history, rest = chart.split("Activity mix")
+                mix, path = rest.split("Target path")
+                self.assertEqual(history.strip().splitlines()[-1].split(), list(map(str, range(14, 21))))
+                self.assertNotIn("approx", mix)
+                grid = [line for line in mix.splitlines() if line.startswith("│")]
+                self.assertEqual(len(grid), 20)
+                cells = [cell for line in grid for cell in line.split("│")[1:21]]
+                self.assertTrue(all(len(set(cell)) == 1 for cell in cells))
+                self.assertEqual(Counter(cell[0] for cell in cells), dict(zip("█▓░▒⢁", [120, 70, 40, 90, 80])))
+                self.assertEqual(mix.count("┼"), 19 * 19)
+                self.assertRegex(path, r"⢁.*─+.*▒.*─+.*□")
+                self.assertRegex(path, "Articles +Past tense +Conditionals")
+
+    def test_axis_uses_bucket_dates_across_years(self):
+        for unit, dates, labels in (
+            ("week", ["2026-12-21", "2026-12-28", "2027-01-04"], ["21 Dec", "28 Dec", "04 Jan"]),
+            ("month", ["2026-12-01", "2027-01-01", "2027-02-01"], ["Dec 26", "Jan 27", "Feb 27"]),
+        ):
+            buckets = [(day, [1, 0, 0, 0, 0]) for day in dates]
+            row = list(terminal.history(buckets, 1, unit, 72))[-1]
+            for label in labels:
+                self.assertIn(label, row)
+
     def test_terminal_uses_all_calendar_columns_and_reuses_outcome_fills(self):
         view = recap_view()
         output = terminal.render(view, 74)
@@ -57,15 +112,12 @@ class TerminalRecapTests(unittest.TestCase):
         lines = output.splitlines()
         baseline = next(line for line in lines if "└" in line)
         self.assertEqual(len(baseline.split("└")[1]), 31 * 2)
-        grid = [line.split("│")[1] for line in lines if line.startswith("│")]
-        self.assertEqual(len(grid), 11)
-        self.assertTrue(all(len(line.split()) == 11 for line in grid))
-        self.assertEqual(sum(line.count("■") for line in grid), 118)
-        self.assertIn("■ Incorrect", output)
-        self.assertIn("■", output.split("└")[0])
-        for outcome, label in (("Applied", "Done"), ("Independent", "Recent practice")):
-            marker = next(line.split(outcome)[0].split()[-1] for line in lines if outcome in line)
-            self.assertIn(f"{marker} {label}", output)
+        grid = [line for line in lines if line.startswith("│")]
+        self.assertEqual(len(grid[0].split("│")) - 2, len(grid))
+        self.assertIn("█ Incorrect", output)
+        self.assertIn("█", output.split("└")[0])
+        self.assertRegex(output, r"Done +Recent practice +Suggested next")
+        self.assertRegex(output, r"⢁.*─+.*▒.*─+.*□")
 
     def test_text_rows_preserve_exact_dates_and_include_current_path(self):
         output = terminal.render_text(recap_view())
@@ -111,6 +163,8 @@ class TerminalRecapTests(unittest.TestCase):
         output = terminal.render(view, 40)
         self.assertIn("Only ungraded observations", output)
         self.assertIn("Past tense", output)
+        self.assertLess(output.index("Recorded activity"), output.index("Activity mix"))
+        self.assertLess(output.index("Activity mix"), output.index("Target path"))
         self.assertNotIn("approx", output.lower())
 
 

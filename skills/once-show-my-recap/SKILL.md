@@ -7,18 +7,13 @@ description: Use when the learner explicitly asks for a recap of recorded learni
 
 ## Choose the reply format
 
-Use the [bundled renderer](scripts/render.py) for every recap. **Default to ASCII charts on the first reply** whenever the client or its inline graphics support is uncertain. Omit the format argument or use `ascii`. Paste the chart verbatim in one monospace block, preserving spaces. Do this immediately, without asking the learner to request graphs.
+Use the [bundled renderer](scripts/render.py). Choose by where the learner will read the reply. Honor explicit format requests first.
 
-| Reply surface | Format | Delivery |
-|---|---|---|
-| Terminal with confirmed inline graphics | `cli-image` | Embed the square-tile graphic in the reply. |
-| Codex CLI, other terminals without confirmed graphics, unknown client or batch output | `ascii` | Show the activity bars, square grid, exact counts and target path. |
-| Graphical chat with interactive HTML support | `ui` | Display the fragment through the host's supported inline viewer. |
-| Graphical chat with inline images only | `ui-image` | Embed the round-pie graphic. |
-| Explicit request for Unicode charts | `cli` | Return the Unicode chart in one monospace block. |
-| Explicit request for a table or no charts | `text` | Return the table directly. |
+- **Terminal** (Codex CLI, OpenCode, Claude Code and other terminal agents) — use `cli`, the default. Paste the output verbatim in one fenced monospace block on the first reply. Preserve every row, shared tile border and space. Never create image files or HTML, call an app viewer, or emit graphics escape sequences for terminal output.
+- **Graphical chat** — use `ui` for an interactive HTML viewer or `ui-image` for an image-only viewer. If delivery fails, show the native `cli` chart in the same reply.
+- **Unknown client or batch output** — use `cli`. Uncertain image support, a pipe, a tool listing or a subprocess's `TERM=dumb` says nothing about Unicode in the reply. A current `codex-tui` client is a terminal even when tagged `vscode`.
 
-Honor explicit format requests first. Otherwise use the current reply surface. A shell, a tool listing, editor metadata or an old session cannot establish graphics support. A current `codex-tui` client is a terminal even when tagged `vscode`. Never emit app directives or HTML there. If inline delivery fails on any client, return the ASCII chart in the same reply. Reserve `text` for an explicit learner request.
+**ASCII is the last resort.** The renderer retries with ASCII if Unicode output fails. Select `ascii` yourself only for an explicit request, a confirmed ASCII-only channel or a failed Unicode display. Use `text` only when the learner asks for a table or no charts.
 
 ## Read the recap
 
@@ -32,8 +27,7 @@ Omit range flags by default. The helper uses one rolling calendar month capped a
 
 Pipe the complete JSON from the successful state command directly into Python 3 running `scripts/render.py` with the optional format as its first argument. Both commands are internal. Give a shell command only if requested. Use the renderer output verbatim. Keep the computed date and count pairs, including zero buckets, even for sparse charts. The helper uses days under two months, Monday-start weeks from two months and calendar months from one year.
 
-- For inline HTML or images, use `--output` with a fresh file in the host's permitted display location. The output is a self-contained HTML fragment or SVG. Use a supported local converter if the client requires a raster image. Follow the host's embedding rules and verify delivery support before responding.
-- Follow the active app or terminal's light/dark setting with `--theme light` or `--theme dark`. Auto follows system preference. Keep the supplied black, white and gray fills throughout, including the path. Never redraw with host accent colors. Keep all subjects together with a shared scale and no tabs.
-- For character charts use `--width` when the usable column count is known (minimum 12). Keep the exact legend when the square grid is approximate.
+- In graphical chats only, use `--output` with a fresh file in the host's permitted display location. Embed the self-contained HTML fragment or round-pie SVG through the host's supported viewer. Match the app with `--theme light` or `--theme dark`. Auto follows system preference. Keep the supplied grayscale fills, shared scale and all subjects together without tabs.
+- Terminal recaps have three consecutive sections. Recorded activity uses continuous stacked columns with date labels fitted to the period and width. Activity mix uses adjacent, individually bordered tiles and an exact legend. Target path connects three steps horizontally. Use the same five grayscale textures across all three. Let the terminal supply foreground and background. Set `--width` when the usable column count is known (minimum 12).
 - Pass `--focus SUBJECT_ID TARGET_ID` for a stated current focus. Otherwise keep Recent practice and Suggested next distinct from confirmed plans. The target path and review dates are current even for historical activity.
 - Use the collapsed **More details** in the UI. For terminal details add `--details` to the character chart with the same subjects and period. Respect the learner's language preference in accompanying text. Keep the main reply concise and avoid repeating the rendered information.

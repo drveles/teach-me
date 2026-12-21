@@ -135,9 +135,9 @@ def build_view(report, *, focus=None, today=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Format a read-only visual recap for the active reply.")
-    parser.add_argument("format", nargs="?", default="ascii",
-                        choices=("ascii", "ui", "ui-image", "cli-image", "cli", "text"),
-                        help="default: ASCII charts. Use text only for an explicitly requested table.")
+    parser.add_argument("format", nargs="?", default="cli",
+                        choices=("cli", "ui", "ui-image", "cli-image", "ascii", "text"),
+                        help="default: native Unicode charts. Reserve ASCII for restricted terminals.")
     parser.add_argument("--theme", choices=("auto", "dark", "light"), default="auto")
     parser.add_argument("--focus", nargs=2, action="append", metavar=("SUBJECT", "TARGET"))
     parser.add_argument("--width", type=int, default=72)
@@ -145,7 +145,7 @@ def main():
     parser.add_argument("--output", type=Path, help="write to a new file in the host's supported output directory")
     args = parser.parse_args()
     try:
-        view = build_view(json.load(sys.stdin), focus=dict(args.focus or []))
+        view = build_view(json.load(sys.stdin.buffer), focus=dict(args.focus or []))
         if args.format == "ui":
             import ui
             result = ui.render(view, args.theme)
@@ -156,6 +156,11 @@ def main():
             result = terminal.render_text(view, details=args.details)
         else:
             result = terminal.render(view, args.width, details=args.details, ascii_chart=args.format == "ascii")
+            if not args.output:
+                try:
+                    result.encode(sys.stdout.encoding)
+                except UnicodeEncodeError:
+                    result = terminal.as_ascii(result).encode("ascii", "replace").decode("ascii")
         if args.output:
             with args.output.open("x", encoding="utf-8") as stream:
                 stream.write(result)

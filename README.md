@@ -61,7 +61,9 @@ Optional subject-level `observed` events record the locally counted number of an
 
 Ask for a recap of one or more enrolled subjects, including paused subjects. The default is one calendar month, shortened if recorded history is newer. You can ask for the last 3 months, 6 months, 2 years, a longer range, or all time. Activity is grouped by day for ranges under two months, by Monday-start week from two months, and by month from one year. Subjects share a count scale.
 
-The UI shows a round activity pie and expandable details. Terminals with inline image support show the activity mix as bordered square tiles. Other surfaces use a compact table.
+The [recap skill](skills/once-show-my-recap/SKILL.md) uses Python 3.9+ and the standard library. The agent chooses a format based on what its reply can display. Interactive chats show a circular pie and expandable **More details**. Image-only chats get the same pie as a still graphic. Terminals show bordered square tiles when they can display images, or aligned Unicode charts directly in the reply. A text table covers batch output and limited clients.
+
+The light and dark versions share a grayscale palette across activity, the legend and the target path. Ask for more details to see all targets, the daily average, review dates and practice tips. The target path and reviews show current information even when the activity period is historical.
 
 From the repository root, run `python3 skills/always-learning/scripts/state.py recap --subject <id>` and repeat `--subject` to include additional subjects. The read-only command returns JSON. Use `routes` to find subject IDs and put `--config <file>` before `recap` when using a separate locator.
 

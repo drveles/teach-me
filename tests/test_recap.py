@@ -86,23 +86,38 @@ class RecapTests(unittest.TestCase):
             "next_review_at": "2026-01-09T00:00:00Z",
         }])
 
-    def test_default_period_is_seven_days_and_requires_valid_bounds(self):
+    def test_default_period_is_one_calendar_month_and_requires_valid_bounds(self):
         self.enroll("english")
-        self.record("early", "reported", "2026-01-01T00:00:00Z", "chat:early")
-        self.record("recent", "reported", "2026-01-02T00:00:00Z", "chat:recent")
+        self.record("early", "reported", "2026-02-28T15:59:59Z", "chat:early")
+        self.record("recent", "reported", "2026-02-28T16:00:00Z", "chat:recent")
         before = datetime.now().astimezone()
         default = self.recap()["period"]
         until = datetime.fromisoformat(default["to"].replace("Z", "+00:00"))
         self.assertLessEqual(before, until)
         self.assertLessEqual(until, datetime.now().astimezone())
-        since = datetime.fromisoformat(default["from"].replace("Z", "+00:00"))
-        self.assertEqual((until - since).total_seconds(), 7 * 86400)
-        report = self.recap("--to", "2026-01-09T00:00:00Z")
-        self.assertEqual(report["period"]["from"], "2026-01-02T00:00:00Z")
+        report = self.recap("--visual", "--timezone", "Asia/Manila", "--to", "2026-03-31T23:59:59+08:00")
+        self.assertEqual(report["period"]["from"], "2026-02-28T15:59:59Z")
+        self.assertEqual(report["chart"]["unit"], "day")
+        self.assertEqual(report["subjects"][0]["period_results"]["reported"], 2)
+        report = self.recap("--timezone", "Asia/Manila", "--to", "2026-04-01T00:00:00+08:00")
+        self.assertEqual(report["period"]["from"], "2026-02-28T16:00:00Z")
         self.assertEqual(report["subjects"][0]["period_results"]["reported"], 1)
         self.recap("--from", "2026-01-01", error="timezone")
         self.recap("--from", "2026-02-01T00:00:00Z", "--to", "2026-01-01T00:00:00Z",
                    error="--from must be earlier than --to")
+
+    def test_default_starts_at_first_shared_record_when_history_is_shorter(self):
+        self.enroll("english")
+        self.enroll("french")
+        self.record("recent", "incorrect", "2026-06-05T00:00:00Z", "chat:recent")
+        evidence.record_evidence(self.config, "french", "pattern", "older", "reported",
+                                 "Imported observation.", "old:one", at="2026-06-03T00:00:00Z")
+
+        report = self.recap("--visual", "--subject", "french", "--to", "2026-06-08T00:00:00Z")
+        self.assertEqual(report["period"]["from"], "2026-06-03T00:00:00Z")
+        self.assertEqual(len(report["chart"]["bucket_starts"]), 5)
+        explicit = self.recap("--last", "1m", "--to", "2026-06-08T00:00:00Z")
+        self.assertEqual(explicit["period"]["from"], "2026-05-08T00:00:00Z")
 
     def test_visual_buckets_share_a_calendar_and_include_empty_days(self):
         self.enroll("english")
@@ -129,17 +144,36 @@ class RecapTests(unittest.TestCase):
         self.enroll("english")
         self.record("recall", "independent", "2026-01-05T00:00:00Z", "chat:one")
 
-        for end, unit, expected, assessed_bucket in (
-            ("2026-01-20", "week", ["2025-12-29", "2026-01-05", "2026-01-12", "2026-01-19"], 1),
-            ("2026-04-04", "month", ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01"], 0),
+        for end, unit, first, last, assessed in (
+            ("2026-03-01T23:59:59Z", "day", "2026-01-02", "2026-03-01", "2026-01-05"),
+            ("2026-03-02T00:00:00Z", "week", "2025-12-29", "2026-02-23", "2026-01-05"),
+            ("2027-01-01T23:59:59Z", "week", "2025-12-29", "2026-12-28", "2026-01-05"),
+            ("2027-01-02T00:00:00Z", "month", "2026-01-01", "2027-01-01", "2026-01-01"),
         ):
-            with self.subTest(unit=unit):
-                report = self.recap("--visual", "--from", "2026-01-02T00:00:00Z", "--to", end+"T00:00:00Z")
+            with self.subTest(end=end):
+                report = self.recap("--visual", "--from", "2026-01-02T00:00:00Z", "--to", end)
                 self.assertEqual(report["chart"]["unit"], unit)
-                self.assertEqual(report["chart"]["bucket_starts"], expected)
+                starts = report["chart"]["bucket_starts"]
+                self.assertEqual((starts[0], starts[-1]), (first, last))
                 buckets = report["subjects"][0]["activity_buckets"]
-                self.assertEqual([bucket["independent"] for bucket in buckets],
-                                 [int(i == assessed_bucket) for i in range(len(expected))])
+                self.assertEqual([bucket["independent"] for bucket in buckets], [int(day == assessed) for day in starts])
+
+    def test_relative_periods_include_the_full_requested_range(self):
+        self.enroll("english")
+        for period, since, unit, bucket_count in (
+            ("3m", "2026-02-28T00:00:00Z", "week", 14),
+            ("6m", "2025-11-30T00:00:00Z", "week", 27),
+            ("2y", "2024-05-31T00:00:00Z", "month", 25),
+            ("3y", "2023-05-31T00:00:00Z", "month", 37),
+        ):
+            with self.subTest(period=period):
+                report = self.recap("--visual", "--last", period, "--to", "2026-05-31T00:00:00Z")
+                self.assertEqual(report["period"]["from"], since)
+                self.assertEqual(report["chart"]["unit"], unit)
+                self.assertEqual(len(report["chart"]["bucket_starts"]), bucket_count)
+        self.recap("--last", "0m", error="positive")
+        self.recap("--last", "1m", "--all-time", error="not allowed")
+        self.recap("--last", "9999y", error="outside")
 
     def test_visual_keeps_activity_when_clock_falls_back_across_midnight(self):
         self.enroll("english")
@@ -158,7 +192,7 @@ class RecapTests(unittest.TestCase):
                                  "Imported observation.", "old:one", at="2025-09-10T00:00:00Z")
         report = self.recap("--all-time", "--visual", "--to", "2026-01-05T00:00:00Z", "--subject", "french")
         self.assertEqual(report["period"]["from"], "2025-09-10T00:00:00Z")
-        self.assertEqual(report["chart"]["unit"], "month")
+        self.assertEqual(report["chart"]["unit"], "week")
         self.assertEqual(report["subjects"][1]["period_results"]["reported"], 1)
         empty = self.recap("--all-time", "--visual", "--to", "2026-01-05T00:00:00Z")
         self.assertIsNone(empty["period"]["from"])

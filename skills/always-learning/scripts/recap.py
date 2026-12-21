@@ -1,3 +1,5 @@
+import re
+from calendar import monthrange
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -8,16 +10,36 @@ from selection import ranked_candidates, selected_subjects
 from storage import StorageError
 
 
-def period_bounds(start, end, now, all_time):
-    until = now if end is None else evidence.timestamp(end)
-    if all_time:
-        if start is not None:
-            raise StorageError("--from cannot be combined with --all-time")
-        return None, until
+def months_before(value, count):
+    year, month = divmod(value.year * 12 + value.month - 1 - count, 12)
+    if year < 1:
+        raise OverflowError
+    month += 1
+    return value.replace(year=year, month=month, day=min(value.day, monthrange(year, month)[1]))
+
+
+def relative_start(until, length, zone):
+    if not re.fullmatch(r"[1-9][0-9]*[dwmy]", length):
+        raise StorageError("--last must use a positive amount and d, w, m, or y")
     try:
-        since = until - timedelta(days=7) if start is None else evidence.timestamp(start)
-    except OverflowError as error:
-        raise StorageError("default recap period is outside the UTC range; provide --from") from error
+        amount, unit = int(length[:-1]), length[-1]
+        local_end = until.astimezone(zone)
+        if unit in ("d", "w"):
+            start = local_end - timedelta(days=amount if unit == "d" else amount * 7)
+        else:
+            start = months_before(local_end, amount if unit == "m" else amount * 12)
+        return start.astimezone(timezone.utc)
+    except (OverflowError, ValueError) as error:
+        raise StorageError("recap period is outside the range of its timezone") from error
+
+
+def period_bounds(start, end, now, all_time, last, zone):
+    until = now if end is None else evidence.timestamp(end)
+    if sum((start is not None, last is not None, all_time)) > 1:
+        raise StorageError("--from, --last, and --all-time are mutually exclusive")
+    if all_time:
+        return None, until
+    since = relative_start(until, last if last is not None else "1m", zone) if start is None else evidence.timestamp(start)
     if since >= until:
         raise StorageError("--from must be earlier than --to")
     return since, until
@@ -97,14 +119,20 @@ def bucket_start(day, unit):
     return day
 
 
+def spans_months(since, local_end, count):
+    if (local_end.year - 1) * 12 + local_end.month - 1 < count:
+        return False
+    return since <= months_before(local_end, count).astimezone(timezone.utc)
+
+
 def chart_period(since, until, zone_name, zone, activity):
     if since is None:
         return {"unit": None, "timezone": zone_name, "calendar_days": 0, "bucket_starts": []}
-    duration = until - since
-    unit = "month"
-    if duration <= timedelta(days=14):
-        unit = "day"
-    elif duration <= timedelta(days=90):
+    local_end = until.astimezone(zone)
+    unit = "day"
+    if spans_months(since, local_end, 12):
+        unit = "month"
+    elif spans_months(since, local_end, 2):
         unit = "week"
     dates = {since.astimezone(zone).date(), (until - timedelta(microseconds=1)).astimezone(zone).date()}
     for days in activity:
@@ -181,19 +209,21 @@ def summarize_subject(snapshot, since, until):
     return summary, period_events
 
 
-def recap(config, identifiers, *, start=None, end=None, all_time=False, visual=False, zone_name="UTC"):
+def recap(config, identifiers, *, start=None, end=None, all_time=False, last=None, visual=False, zone_name="UTC"):
     now = datetime.now(timezone.utc)
-    since, until = period_bounds(start, end, now, all_time)
     try:
         zone = timezone.utc if zone_name == "UTC" else ZoneInfo(zone_name)
     except (ZoneInfoNotFoundError, ValueError) as error:
         raise StorageError(f"unknown timezone: {zone_name}") from error
+    since, until = period_bounds(start, end, now, all_time, last, zone)
     root = storage.require_root(config, check_subjects=False)
     with storage.directory_lock(root):
         subjects = selected_subjects(storage.load_registry(root), identifiers)
         snapshots = [subject_snapshot(root, subject) for subject in subjects]
-    if all_time:
-        since = first_record(snapshots, until)
+    if start is None and last is None:
+        first = first_record(snapshots, until)
+        if all_time or (first is not None and first > since):
+            since = first
     summaries = [summarize_subject(snapshot, since, until) for snapshot in snapshots]
     report = {
         "period": {"from": evidence.time_text(since) if since is not None else None, "to": evidence.time_text(until)},

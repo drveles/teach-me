@@ -59,11 +59,13 @@ Optional subject-level `observed` events record the locally counted number of an
 
 ### [`once-show-my-recap`](skills/once-show-my-recap/SKILL.md)
 
-Ask for a recap of one or more enrolled subjects, including paused subjects. The recap shows daily, weekly, or monthly activity on a shared count scale and a short target path. The UI shows a round activity pie and expandable details. A graphics-capable terminal shows the activity mix as bordered square tiles. Text-only surfaces use tables.
+Ask for a recap of one or more enrolled subjects, including paused subjects. The default is one calendar month, shortened if recorded history is newer. You can ask for the last 3 months, 6 months, 2 years, a longer range, or all time. Activity is grouped by day for ranges under two months, by Monday-start week from two months, and by month from one year. Subjects share a count scale.
+
+The UI shows a round activity pie and expandable details. Terminals with inline image support show the activity mix as bordered square tiles. Other surfaces use a compact table.
 
 From the repository root, run `python3 skills/always-learning/scripts/state.py recap --subject <id>` and repeat `--subject` to include additional subjects. The read-only command returns JSON. Use `routes` to find subject IDs and put `--config <file>` before `recap` when using a separate locator.
 
-Use `--from` (inclusive) and `--to` (exclusive) with timezone-aware ISO-8601 timestamps, or `--all-time` for the whole history. The default is the last seven days. `--visual` adds the activity buckets and target path to the read-only JSON. Use `--timezone <IANA>` to set the calendar timezone for the buckets. Analyzed word and source counts require complete assessed-source coverage for the period.
+Use `--last` with a duration such as `3m`, `6m`, or `2y`, `--from` (inclusive) and `--to` (exclusive) with timezone-aware ISO-8601 timestamps, or `--all-time` for the whole history. `--visual` adds activity buckets and the target path to the read-only JSON. Use `--timezone <IANA>` to set the timezone for relative periods and buckets. Analyzed word and source counts require complete assessed-source coverage for the period.
 
 ### [`once-import-my-current-state`](skills/once-import-my-current-state/SKILL.md)
 

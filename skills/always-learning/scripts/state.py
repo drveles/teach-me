@@ -1051,13 +1051,14 @@ def build_parser():
                                help="subject ID, repeat for more than one subject")
     recap_start = recap_command.add_mutually_exclusive_group()
     recap_start.add_argument("--from", dest="start", help="inclusive ISO-8601 timestamp with timezone")
+    recap_start.add_argument("--last", metavar="SPAN", help="relative period such as 3m, 6m, or 2y (default: 1m)")
     recap_start.add_argument("--all-time", action="store_true", help="start at the earliest recorded evidence")
     recap_command.add_argument("--to", dest="end", help="exclusive ISO-8601 timestamp with timezone")
     recap_command.add_argument("--visual", action="store_true", help="include activity buckets and a target path")
-    recap_command.add_argument("--timezone", default="UTC", metavar="IANA", help="calendar timezone for visual buckets")
+    recap_command.add_argument("--timezone", default="UTC", metavar="IANA", help="timezone for relative periods and buckets")
     recap_command.set_defaults(handler=lambda args: emit(recap.recap(
         args.config, args.subject, start=args.start, end=args.end, all_time=args.all_time,
-        visual=args.visual, zone_name=args.timezone,
+        last=args.last, visual=args.visual, zone_name=args.timezone,
     )))
 
     for command, active in (("pause", False), ("resume", True)):

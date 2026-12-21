@@ -67,6 +67,31 @@ def selected_snapshots(root, identifiers):
     return snapshots
 
 
+def ranked_candidates(subject, targets, hints, now, practice=False):
+    ready = {target["id"] for target in targets
+             if target["stage"] in storage.STAGES[2:] and target.get("last_practice_succeeded")
+             and not target["weakpoint"]}
+    for target in targets:
+        if not ready.issuperset(target["dependencies"]) or not matches(target, hints):
+            continue
+        due = evidence.timestamp(target["next_review_at"]) if target["next_review_at"] else None
+        due_now = due is not None and due <= now
+        first_practice = due is None and target["stage"] in storage.STAGES[:2]
+        if not practice and (target["stage"] == "Mastered" or not (due_now or first_practice)):
+            continue
+        weakpoint = target["weakpoint"]
+        candidate = {
+            "subject_id": subject["id"], "target_id": target["id"], "stage": target["stage"],
+            "next_review_at": target["next_review_at"], "reference": f"{subject['path']}/{target['reference']}",
+            "concepts": [concept[:80] for concept in target["concepts"][:3]],
+            "weakpoint": weakpoint[:120] if weakpoint else None,
+        }
+        weak = weakpoint is not None or target.get("last_practice_succeeded") is False
+        order = (not due_now, not weak, storage.STAGES.index(target["stage"]),
+                 due or datetime.max.replace(tzinfo=timezone.utc), subject["id"], target["id"])
+        yield order, candidate
+
+
 def select(config, identifiers, concepts=(), *, limit=MAX_CANDIDATES, now=None, practice=False):
     if not 1 <= limit <= MAX_CANDIDATES:
         raise StorageError(f"limit must be between 1 and {MAX_CANDIDATES}")
@@ -75,29 +100,7 @@ def select(config, identifiers, concepts=(), *, limit=MAX_CANDIDATES, now=None, 
     root = storage.require_root(config, check_subjects=False)
     candidates = []
     for subject, compact in selected_snapshots(root, identifiers):
-        targets = compact["targets"]
-        ready = {target["id"] for target in targets
-                 if target["stage"] in storage.STAGES[2:] and target.get("last_practice_succeeded")
-                 and not target["weakpoint"]}
-        for target in targets:
-            if not ready.issuperset(target["dependencies"]) or not matches(target, hints):
-                continue
-            due = evidence.timestamp(target["next_review_at"]) if target["next_review_at"] else None
-            due_now = due is not None and due <= now
-            first_practice = due is None and target["stage"] in storage.STAGES[:2]
-            if not practice and (target["stage"] == "Mastered" or not (due_now or first_practice)):
-                continue
-            weakpoint = target["weakpoint"]
-            candidate = {
-                "subject_id": subject["id"], "target_id": target["id"], "stage": target["stage"],
-                "next_review_at": target["next_review_at"], "reference": f"{subject['path']}/{target['reference']}",
-                "concepts": [concept[:80] for concept in target["concepts"][:3]],
-                "weakpoint": weakpoint[:120] if weakpoint else None,
-            }
-            weak = weakpoint is not None or target.get("last_practice_succeeded") is False
-            order = (not due_now, not weak, storage.STAGES.index(target["stage"]),
-                     due or datetime.max.replace(tzinfo=timezone.utc), subject["id"], target["id"])
-            candidates.append((order, candidate))
+        candidates.extend(ranked_candidates(subject, compact["targets"], hints, now, practice))
     return {"candidates": [candidate for _, candidate in sorted(candidates)[:limit]]}
 
 

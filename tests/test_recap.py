@@ -104,6 +104,83 @@ class RecapTests(unittest.TestCase):
         self.recap("--from", "2026-02-01T00:00:00Z", "--to", "2026-01-01T00:00:00Z",
                    error="--from must be earlier than --to")
 
+    def test_visual_buckets_share_a_calendar_and_include_empty_days(self):
+        self.enroll("english")
+        self.enroll("french")
+        self.record("before", "incorrect", "2026-01-01T15:59:59Z", "chat:before")
+        self.record("start", "incorrect", "2026-01-01T16:00:00Z", "chat:start")
+        self.record("last", "applied", "2026-01-04T15:59:59Z", "chat:last")
+        self.record("end", "assisted", "2026-01-04T16:00:00Z", "chat:end")
+        before = self.snapshot()
+
+        report = self.recap("--visual", "--timezone", "Asia/Manila", "--subject", "french",
+                            "--from", "2026-01-02T00:00:00+08:00", "--to", "2026-01-05T00:00:00+08:00")
+        self.assertEqual(report["chart"], {"unit": "day", "timezone": "Asia/Manila", "calendar_days": 3,
+                                           "bucket_starts": ["2026-01-02", "2026-01-03", "2026-01-04"]})
+        empty = dict.fromkeys(evidence.ASSESSED, 0)
+        english, french = report["subjects"]
+        self.assertEqual(english["activity_buckets"], [{**empty, "incorrect": 1}, empty, {**empty, "applied": 1}])
+        self.assertEqual(french["activity_buckets"], [empty] * 3)
+        self.assertEqual(self.snapshot(), before)
+        self.assertNotIn("chart", self.recap())
+        self.recap("--visual", "--timezone", "Mars/Olympus", error="unknown timezone")
+
+    def test_visual_uses_week_and_month_boundaries_for_long_periods(self):
+        self.enroll("english")
+        self.record("recall", "independent", "2026-01-05T00:00:00Z", "chat:one")
+
+        for end, unit, expected, assessed_bucket in (
+            ("2026-01-20", "week", ["2025-12-29", "2026-01-05", "2026-01-12", "2026-01-19"], 1),
+            ("2026-04-04", "month", ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01"], 0),
+        ):
+            with self.subTest(unit=unit):
+                report = self.recap("--visual", "--from", "2026-01-02T00:00:00Z", "--to", end+"T00:00:00Z")
+                self.assertEqual(report["chart"]["unit"], unit)
+                self.assertEqual(report["chart"]["bucket_starts"], expected)
+                buckets = report["subjects"][0]["activity_buckets"]
+                self.assertEqual([bucket["independent"] for bucket in buckets],
+                                 [int(i == assessed_bucket) for i in range(len(expected))])
+
+    def test_visual_keeps_activity_when_clock_falls_back_across_midnight(self):
+        self.enroll("english")
+        self.record("midnight", "independent", "1988-10-30T02:00:00Z", "chat:one")
+
+        report = self.recap("--visual", "--timezone", "America/Goose_Bay",
+                            "--from", "1988-10-30T01:58:00Z", "--to", "1988-10-30T02:03:00Z")
+        self.assertEqual(report["chart"]["bucket_starts"], ["1988-10-29", "1988-10-30"])
+        self.assertEqual([bucket["independent"] for bucket in report["subjects"][0]["activity_buckets"]], [0, 1])
+
+    def test_all_time_uses_first_record_before_cutoff_across_selected_subjects(self):
+        self.enroll("english")
+        self.enroll("french")
+        self.record("after-end", "reported", "2026-01-07T00:00:00Z", "chat:later")
+        evidence.record_evidence(self.config, "french", "pattern", "old", "reported",
+                                 "Imported observation.", "old:one", at="2025-09-10T00:00:00Z")
+        report = self.recap("--all-time", "--visual", "--to", "2026-01-05T00:00:00Z", "--subject", "french")
+        self.assertEqual(report["period"]["from"], "2025-09-10T00:00:00Z")
+        self.assertEqual(report["chart"]["unit"], "month")
+        self.assertEqual(report["subjects"][1]["period_results"]["reported"], 1)
+        empty = self.recap("--all-time", "--visual", "--to", "2026-01-05T00:00:00Z")
+        self.assertIsNone(empty["period"]["from"])
+        self.assertEqual(empty["chart"]["bucket_starts"], [])
+        self.recap("--all-time", "--from", "2025-09-10T00:00:00Z", error="not allowed")
+
+    def test_visual_path_keeps_current_evidence_separate_from_historical_period(self):
+        self.enroll("english")
+        for target in ("current", "next"):
+            evidence.define_target(self.config, "english", target, "Reusable pattern.",
+                                   "How is it used?", ["Apply it accurately."], [target], [], None, None)
+        for i, date in enumerate(("01-01", "01-04", "01-11", "02-10")):
+            self.record(f"mastery-{i}", "applied", f"2026-{date}T00:00:00Z", f"chat:mastery-{i}", done=i == 3)
+        evidence.record_evidence(self.config, "english", "current", "recent", "incorrect",
+                                 "Recorded practice.", "chat:current", at="2026-03-01T00:00:00Z")
+        evidence.record_evidence(self.config, "english", "next", "imported", "reported",
+                                 "Imported observation.", "old:next", at="2026-03-02T00:00:00Z")
+
+        report = self.recap("--visual", "--to", "2026-01-03T00:00:00Z")["subjects"][0]
+        self.assertEqual(report["target_path"], {"done": "pattern", "recent_practice": "current", "suggested_next": "next"})
+        self.assertEqual(report["period_results"]["incorrect"], 0)
+
     def test_word_counts_require_complete_source_coverage_in_period(self):
         self.enroll("english")
         self.record("wrong", "incorrect", "2026-01-02T12:00:00Z", "chat:one")

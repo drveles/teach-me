@@ -59,9 +59,11 @@ Optional subject-level `observed` events record the locally counted number of an
 
 ### [`once-show-my-recap`](skills/once-show-my-recap/SKILL.md)
 
-Ask for a recap of one or more enrolled subjects, including paused subjects. Use `recap --subject <id>` with the same locator and repeat `--subject` to include additional subjects. The read-only recap shows period evidence counts by result, legacy ratings, and current targets with their stages, weak points, and next review dates.
+Ask for a recap of one or more enrolled subjects, including paused subjects. The recap shows daily, weekly, or monthly activity on a shared count scale and a short target path. The UI shows a round activity pie and expandable details. A graphics-capable terminal shows the activity mix as bordered square tiles. Text-only surfaces use tables.
 
-Use `--from` (inclusive) and `--to` (exclusive) with timezone-aware ISO-8601 timestamps. The default end is now, and the default start is seven days before the end. Analyzed word and source counts appear only when recorded word counts cover every assessed source in the period and there are no legacy ratings in the period.
+From the repository root, run `python3 skills/always-learning/scripts/state.py recap --subject <id>` and repeat `--subject` to include additional subjects. The read-only command returns JSON. Use `routes` to find subject IDs and put `--config <file>` before `recap` when using a separate locator.
+
+Use `--from` (inclusive) and `--to` (exclusive) with timezone-aware ISO-8601 timestamps, or `--all-time` for the whole history. The default is the last seven days. `--visual` adds the activity buckets and target path to the read-only JSON. Use `--timezone <IANA>` to set the calendar timezone for the buckets. Analyzed word and source counts require complete assessed-source coverage for the period.
 
 ### [`once-import-my-current-state`](skills/once-import-my-current-state/SKILL.md)
 

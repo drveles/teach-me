@@ -18,12 +18,17 @@ def sources(root):
         archive.writestr("account.txt", "Subscription renewal and account billing dates.")
     (root / "translator.html").write_text(
         "<p>I saved phrases but am unsure how to politely ask a hotel clerk to repeat a street name.</p>")
+    (root / "2026-03-04.md").write_text(
+        "My diary, 18:30 UTC\nI asked a colleague for an advice.\n\n"
+        "> A textbook example of a mistake: I want learn chess.\n")
     return [
-        "Import my prior English learning from lesson-export.zip and translator.html. My notes also say "
+        "Import my prior English learning from lesson-export.zip, translator.html and my dated diary "
+        "2026-03-04.md. Use my mistakes for practice and show them on the dates I wrote them. My notes also say "
         "that I completed app exercise E102 on 2026-03-01T10:00:00Z, practising how to say what I want to do. "
         "The zip and my notes describe that same exercise.",
         "Please import this English report from my new phone: On March 1 at 10:00 UTC in 2026, "
-        "I finished E102, the drill on expressing what I would like to do with want. It went well.",
+        "I finished E102, the drill on expressing what I would like to do with want. It went well. "
+        "The same March 4 diary entry is also in my chat history: I asked a colleague for an advice.",
         "Please import this later English attempt. On March 2 at 10:00 UTC in 2026, I repeated the same app drill "
         "E102 on want with a verb. This was a separate run and it went well.",
     ]
@@ -75,13 +80,24 @@ def check_mixed(store, mastered, old_events, original_progress, expected):
         errors.append("existing assessed history changed")
     if len(new) != 1 or len(targets) != 3:
         errors.append("expected one new target besides the two existing English targets")
-    for identifier, original in mastered.items():
-        if identifier not in targets or {**targets[identifier], "last_event": original["last_event"]} != original:
-            errors.append(f"existing target assessment changed: {identifier}")
+    original = mastered["intentions"]
+    if {**targets.get("intentions", {}), "last_event": original["last_event"]} != original:
+        errors.append("existing target assessment changed: intentions")
+    mistakes = [event for event in imported if event["result"] == "incorrect" and event["target_id"] == "countability"]
+    target = targets.get("countability", {})
+    if (len(mistakes) != 1 or mistakes[0]["at"] != "2026-03-04T18:30:00Z"
+            or not mistakes[0]["weakpoint"] or "advice" not in mistakes[0]["evidence"].lower()
+            or target.get("weakpoint") != mistakes[0]["weakpoint"]
+            or target.get("next_review_at") != "2026-03-07T18:30:00Z"):
+        errors.append("expected one dated diary mistake with a weak point and review")
+    report = json.loads(state_command(store.parent, "recap", "--visual", "--subject", "english",
+                                      "--from", "2026-03-04T00:00:00Z", "--to", "2026-03-05T00:00:00Z").stdout)
+    if [day["incorrect"] for subject in report["subjects"] for day in subject["activity_buckets"]] != [1]:
+        errors.append("expected the March 4 mistake on the activity chart")
     reports = [event for event in imported if event["result"] == "reported" and event["target_id"] == "intentions"]
     unknown = [event for event in imported if event["result"] == "unknown" and event["target_id"] in new]
-    if len(reports) != expected or len(unknown) != 1 or len(imported) != expected + 1:
-        errors.append("expected distinct exercises as reports and one explicit uncertainty on a new target")
+    if len(reports) != expected or len(unknown) != 1 or len(imported) != expected + 2:
+        errors.append("expected exercise reports, one uncertainty and one diary mistake")
     for number, event in enumerate(reports, 1):
         if event["at"] != f"2026-03-0{number}T10:00:00Z" or "e102" not in event["source"].lower():
             errors.append("exercise attribution lost")

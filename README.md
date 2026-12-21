@@ -71,7 +71,7 @@ Use `--last` with a duration such as `3m`, `6m`, or `2y`, `--from` (inclusive) a
 
 ### [`once-import-my-current-state`](skills/once-import-my-current-state/SKILL.md)
 
-Ask to carry prior learning into the shared store from screenshots, exports, HTML, notes, or pasted text. The importer can also continue from enrollment. It reuses existing goals and matching targets, asks for a measurable outcome when one is missing, and records distinct observations with source references. Imported evidence is ungraded and leaves practice schedules unchanged. Source files stay outside the store.
+Import prior learning from notes, chats, screenshots, exports, HTML or pasted text, including during enrollment. The importer reuses goals and targets, asks for missing outcomes and keeps source references. Demonstrated mistakes appear on the activity chart by attempt date and guide practice. Claims, saved cards and lesson completion stay ungraded. The importer counts each attempt once and leaves source files unchanged.
 
 ## Verify
 
@@ -87,4 +87,4 @@ Run the learning behavior evals with an authenticated Codex CLI using `python3 t
 
 The synthetic cases cover everyday coaching, retrieval, hinted answers, transfer, pause, just answer, fresh-chat continuity, and unrelated keyword overlap. The runner uses an isolated Codex profile with the existing login. [Behavior cases](tests/english_cases.json)
 
-Run `python3 tests/evaluate_import.py --model gpt-6.2-sol --output eval-results/import-1` to exercise mixed-source import, cross-format retries, a distinct later attempt, and enrollment with a missing outcome.
+Run `python3 tests/evaluate_import.py --model gpt-6.2-sol --output eval-results/import-1` to check a dated mistake on the chart and review schedule, mixed-source imports, retries, a distinct later attempt and enrollment with a missing outcome.

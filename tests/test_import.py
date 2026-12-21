@@ -198,6 +198,8 @@ class ImportEvaluationTests(unittest.TestCase):
                                            "What day is billing?", ["Name the date."], ["billing"])
                     evidence.record_evidence(config, "english", "billing", "billing", "unknown",
                                              "Unsure about repeat billing.", "translator.html")
+                    evidence.record_evidence(config, "english", "countability", "diary", "reported",
+                                             "Used an advice.", "diary", at="2026-03-04T18:30:00Z")
                 if output.name in ("mixed-1.txt", "mixed-3.txt"):
                     day = 1 if output.name == "mixed-1.txt" else 2
                     evidence.record_evidence(config, "english", "intentions", f"e102-{day}", "reported",
@@ -214,6 +216,7 @@ class ImportEvaluationTests(unittest.TestCase):
             with patch("evaluate_import.invoke", side_effect=invoke):
                 errors = run(root, workspace, "test", 10, workspace)
             for expected in ("subject definition changed", "target definition changed", "uncertainty lost",
+                             "dated diary mistake", "March 4 mistake on the activity chart",
                              "export provenance missing", "question about the missing outcome",
                              "Spanish travel subject", "exercise H17"):
                 self.assertTrue(any(expected in error for error in errors), errors)
